@@ -88,7 +88,7 @@ function useDocs() {
     if (data) setDocs(data.map(d => ({
       id: d.id, name: d.name, type: d.type, url: d.url || "",
       assignedTo: d.assigned_to || ["all"], contractText: d.contract_text || "",
-      reviewMonths: d.review_months || 12
+      reviewMonths: d.review_months || 12, fields: d.fields || []
     })));
     } catch (e) { console.error("PeopleTrack: failed to load documents", e); }
     finally { setLoaded(true); }
@@ -100,7 +100,7 @@ function useDocs() {
     await supabase.from("documents").upsert({
       id: doc.id, name: doc.name, type: doc.type, url: doc.url,
       assigned_to: doc.assignedTo, contract_text: doc.contractText,
-      review_months: doc.reviewMonths || 12
+      review_months: doc.reviewMonths || 12, fields: doc.fields || []
     });
     await fetchDocs();
   }, [fetchDocs]);
@@ -119,7 +119,7 @@ function useDocs() {
         supabase.from("documents").upsert({
           id: doc.id, name: doc.name, type: doc.type, url: doc.url,
           assigned_to: doc.assignedTo, contract_text: doc.contractText,
-          review_months: doc.reviewMonths || 12
+          review_months: doc.reviewMonths || 12, fields: doc.fields || []
         }).then(() => {});
       }
     });
@@ -257,7 +257,7 @@ function getReviewStatus(docCheck, reviewMonths) {
   return "ok";
 }
 
-const LANG_NAMES = { en:"English",bg:"Bulgarian",kk:"Kazakh",ky:"Kyrgyz",mk:"Macedonian",ru:"Russian",uk:"Ukrainian" };
+const LANG_NAMES = { en:"English",bg:"Bulgarian",kk:"Kazakh",ky:"Kyrgyz",mk:"Macedonian",ru:"Russian",uk:"Ukrainian",sq:"Albanian",uz:"Uzbek" };
 
 // Canonical employee roles. Stored lower-case in employees.role; displayed via roleLabel().
 // Legacy free-text values (older archived records) fall through to their raw value.
@@ -759,7 +759,7 @@ const T = {
   ru:{appName:"PeopleTrack",managerView:"Менеджер",signIn:"Войти",pinPlaceholder:"ПИН",pinPrompt:"Введите ПИН",pinError:"ПИН не распознан.",demoPins:"Демо ПИН",manager:"Менеджер",employees:"Сотрудники",employee:"Сотрудник",dashboard:"Панель",documents:"Документы",signOut:"Выход",dashDesc:"Обзор команды",avgPickRate:"Ср. норма",avgDocCompliance:"Соответствие",fullyCompliant:"Полное",needsAttention:"Внимание",teamOverview:"Команда",role:"Роль",pickRate:"Норма",trend:"Тенденция",docProgress:"Документы",status:"Статус",excellent:"Отлично",attention:"Внимание",inProgress:"В процессе",search:"Поиск...",add:"+ Добавить",addEmployee:"Добавить",fullName:"Полное имя",pinForSignIn:"ПИН",cancel:"Отмена",teamMembers:"членов",docManageDesc:"Управление документами",addDocument:"+ Добавить",docName:"Название",linkToDoc:"Ссылка",linkHint:"Google Drive, SharePoint или Dropbox",type:"Тип",sop:"СОП",contract:"Договор",sops:"Стандартные процедуры",contracts:"Договоры",remove:"Удалить",removeEmployee:"Удалить",signed:"подписано",backToEmployees:"← Назад",pickRateHistory:"История",weeklyTracking:"Еженедельный учёт",addWeek:"+ Неделю",week:"Неделя",rate:"Норма",target:"Цель",addPickRate:"Добавить",weekEnding:"Край на седмицата",weekNumber:"Номер (1–26+)",pickRate0100:"Норма (кг/ч)",sopsDocs:"СОП",contractsDocs:"Договоры",managerNotes:"Общие заметки",privateNotes:"Приватные",notesPlaceholder:"Для сотрудника...",privateNotesPlaceholder:"Только вы...",welcome:"Добро пожаловать",latestPickRate:"Последняя норма",pickRateTrend:"Тенденция",yourDocStatus:"Статус документов",reviewSign:"Подписать",viewDoc:"Открыть",viewSig:"Подпись",signBelow:"Распишитесь",clear:"Очистить",confirmSign:"Подтвердить",signHere:"Подпись",signature:"Подпись",close:"Закрыть",needData:"Минимум 2 недели.",language:"Язык",reviewed:"Просмотрен",startDate:"Дата начала",aboveTarget:"Выше цели",belowTarget:"Ниже цели",targetLine:"Цель",wk:"Нд",assignDocs:"Назначить",assignedDocs:"Назначенные",allEmployees:"Все",noDocsAssigned:"Нет",notesFromManager:"Заметки менеджера",exportExcel:"Экспорт",confirmReview:"Я прочитал и понял",markReviewed:"Отметить",reviewedAt:"Просмотрен",typeName:"Введите имя",downloadCert:"Скачать сертификат",contractText:"Текст договора",contractTextHint:"Должны прокрутить до конца",scrollToBottom:"Прокрутите до конца чтобы продолжить",readConfirm:"Я подтверждаю, что прочитал, понял и согласен",declaration:"Я подтверждаю, что прочитал, понял и согласен с условиями этого документа.",translationDisclaimer:"Это перевод. Английская версия является официальной.",translating:"Перевод...",scrollReminder:"↓ Прокрутите вниз",loading:"Загрузка..."},
   uk:{appName:"PeopleTrack",managerView:"Менеджер",signIn:"Увійти",pinPlaceholder:"ПІН",pinPrompt:"Введіть ПІН",pinError:"ПІН не розпізнано.",demoPins:"Демо ПІН",manager:"Менеджер",employees:"Співробітники",employee:"Співробітник",dashboard:"Панель",documents:"Документи",signOut:"Вихід",dashDesc:"Огляд команди",avgPickRate:"Сер. норма",avgDocCompliance:"Відповідність",fullyCompliant:"Повна",needsAttention:"Увага",teamOverview:"Команда",role:"Роль",pickRate:"Норма",trend:"Тенденція",docProgress:"Документи",status:"Статус",excellent:"Відмінно",attention:"Увага",inProgress:"В процесі",search:"Пошук...",add:"+ Додати",addEmployee:"Додати",fullName:"Повне ім'я",pinForSignIn:"ПІН",cancel:"Скасувати",teamMembers:"членів",docManageDesc:"Керування документами",addDocument:"+ Додати",docName:"Назва",linkToDoc:"Посилання",linkHint:"Google Drive, SharePoint або Dropbox",type:"Тип",sop:"СОП",contract:"Договір",sops:"Стандартні процедури",contracts:"Договори",remove:"Видалити",removeEmployee:"Видалити",signed:"підписано",backToEmployees:"← Назад",pickRateHistory:"Історія",weeklyTracking:"Щотижневий облік",addWeek:"+ Тиждень",week:"Тиждень",rate:"Норма",target:"Ціль",addPickRate:"Додати",weekEnding:"Кінець тижня",weekNumber:"Номер (1–26+)",pickRate0100:"Норма (кг/ч)",sopsDocs:"СОП",contractsDocs:"Договори",managerNotes:"Спільні нотатки",privateNotes:"Приватні",notesPlaceholder:"Для співробітника...",privateNotesPlaceholder:"Тільки ви...",welcome:"Ласкаво просимо",latestPickRate:"Остання норма",pickRateTrend:"Тенденція",yourDocStatus:"Статус документів",reviewSign:"Підписати",viewDoc:"Відкрити",viewSig:"Підпис",signBelow:"Підпишіться",clear:"Очистити",confirmSign:"Підтвердити",signHere:"Підпис",signature:"Підпис",close:"Закрити",needData:"2 тижні.",language:"Мова",reviewed:"Переглянуто",startDate:"Дата",aboveTarget:"Вище цілі",belowTarget:"Нижче цілі",targetLine:"Ціль",wk:"Тж",assignDocs:"Призначити",assignedDocs:"Призначені",allEmployees:"Всі",noDocsAssigned:"Немає",notesFromManager:"Нотатки менеджера",exportExcel:"Експорт",confirmReview:"Я прочитав і зрозумів",markReviewed:"Позначити",reviewedAt:"Переглянуто",typeName:"Введіть ім'я",downloadCert:"Завантажити сертифікат",contractText:"Текст договору",contractTextHint:"Повинні прокрутити до кінця",scrollToBottom:"Прокрутіть до кінця щоб продовжити",readConfirm:"Я підтверджую, що прочитав, зрозумів і погоджуюсь",declaration:"Я підтверджую, що прочитав, зрозумів і погоджуюсь з умовами цього документа.",translationDisclaimer:"Це переклад. Англійська версія є офіційною.",translating:"Перекладається...",scrollReminder:"↓ Прокрутіть вниз",loading:"Завантаження..."},
 };
-const LL = { en:"English",bg:"Български",kk:"Қазақша",ky:"Кыргызча",mk:"Македонски",ru:"Русский",uk:"Українська" };
+const LL = { en:"English",bg:"Български",kk:"Қазақша",ky:"Кыргызча",mk:"Македонски",ru:"Русский",uk:"Українська",sq:"Shqip",uz:"Oʻzbek" };
 
 const C = { bg:"#0c0e14",surface:"#14171f",surfaceAlt:"#1a1e2a",border:"#252a38",text:"#e4e7f0",textMuted:"#7d829a",textDim:"#4a4f65",accent:"#3b82f6",accentSoft:"rgba(59,130,246,0.1)",green:"#22c55e",greenSoft:"rgba(34,197,94,0.1)",amber:"#eab308",amberSoft:"rgba(234,179,8,0.1)",red:"#ef4444",redSoft:"rgba(239,68,68,0.1)",purple:"#8b5cf6",targetYellow:"#fbbf24" };
 
@@ -780,17 +780,34 @@ function ContractSignFlow({ doc, emp, lang, t, onSign, onCancel }) {
   const [hasDrawn, setHasDrawn] = useState(false);
   const [translated, setTranslated] = useState("");
   const [translating, setTranslating] = useState(false);
+  const fields = doc.fields || [];
+  const [fieldVals, setFieldVals] = useState({});
+  const [trLabels, setTrLabels] = useState({});
   const ct = doc.contractText || "";
   const needsTr = lang !== "en" && ct;
   useEffect(() => { if(needsTr){ setTranslating(true); translateText(ct,lang).then(t=>{ setTranslated(t); setTranslating(false); }); } }, [ct,lang,needsTr]);
-  const displayText = needsTr ? (translated||ct) : ct;
+  // Translate the fill-in field labels into the chosen language (values stay as entered)
+  const fieldsKey = fields.map(f => f.id + "|" + f.label).join("~");
+  useEffect(() => {
+    if (lang === "en" || !fields.length) { setTrLabels({}); return; }
+    let cancelled = false;
+    Promise.all(fields.map(f => translateText(f.label, lang).then(tx => [f.id, tx])))
+      .then(pairs => { if (!cancelled) setTrLabels(Object.fromEntries(pairs)); });
+    return () => { cancelled = true; };
+  }, [lang, fieldsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const labelFor = (f) => trLabels[f.id] || f.label;
+  const translatedText = needsTr ? (translated||ct) : ct;
+  // Fill any {{fieldId}} placeholders in the contract text with the worker's answers
+  const displayText = translatedText.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, id) => (fieldVals[id] || "______"));
+  const fieldsOk = fields.every(f => !f.required || (fieldVals[f.id] || "").trim());
+  const setField = (id, v) => setFieldVals(prev => ({ ...prev, [id]: v }));
   const handleScroll = () => { const el=scrollRef.current; if(!el)return; if(el.scrollHeight-el.scrollTop-el.clientHeight<20) setScrolledOk(true); };
   const gp=e=>{const r=canvasRef.current.getBoundingClientRect();const p=e.touches?e.touches[0]:e;return{x:p.clientX-r.left,y:p.clientY-r.top};};
   const sd=e=>{e.preventDefault();drawing.current=true;const ctx=canvasRef.current.getContext("2d");const p=gp(e);ctx.beginPath();ctx.moveTo(p.x,p.y);};
   const mv=e=>{if(!drawing.current)return;e.preventDefault();setHasDrawn(true);const ctx=canvasRef.current.getContext("2d");const p=gp(e);ctx.lineTo(p.x,p.y);ctx.strokeStyle=C.text;ctx.lineWidth=2.5;ctx.lineCap="round";ctx.lineJoin="round";ctx.stroke();};
   const ed=()=>{drawing.current=false;};
   const clearSig=()=>{canvasRef.current.getContext("2d").clearRect(0,0,canvasRef.current.width,canvasRef.current.height);setHasDrawn(false);};
-  const canSign=scrolledOk&&readOk&&typedName.trim().length>1&&hasDrawn;
+  const canSign=scrolledOk&&readOk&&typedName.trim().length>1&&hasDrawn&&fieldsOk;
   const inp={width:"100%",padding:"10px 12px",borderRadius:8,border:`1px solid ${C.border}`,background:C.surfaceAlt,color:C.text,fontSize:14,outline:"none",boxSizing:"border-box",fontFamily:"inherit"};
   const lbl={display:"block",fontSize:11,color:C.textMuted,marginBottom:5,textTransform:"uppercase",letterSpacing:0.8,fontWeight:600};
   return (<div>
@@ -801,11 +818,22 @@ function ContractSignFlow({ doc, emp, lang, t, onSign, onCancel }) {
     </div>}
     {scrolledOk&&<div style={{marginBottom:16}}><label onClick={()=>setReadOk(!readOk)} style={{display:"flex",alignItems:"flex-start",gap:10,cursor:"pointer",padding:"12px 14px",borderRadius:10,background:readOk?C.greenSoft:C.surfaceAlt,border:`1px solid ${readOk?"rgba(34,197,94,0.25)":C.border}`}}><div style={{width:22,height:22,borderRadius:6,border:`2px solid ${readOk?C.green:C.textDim}`,background:readOk?C.green:"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,marginTop:1}}>{readOk&&<svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M3 7L6 10L11 4" stroke="#fff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}</div><div style={{fontSize:13,color:readOk?C.green:C.text,fontWeight:500,lineHeight:1.5}}>{t.readConfirm}</div></label></div>}
     {readOk&&<div>
+      {fields.length>0&&<div style={{marginBottom:16,padding:"12px 14px",borderRadius:10,background:C.surfaceAlt,border:`1px solid ${C.border}`}}>
+        <div style={{...lbl,marginBottom:10}}>{t.yourDetails||"Your details"}</div>
+        {fields.map(f=>(<div key={f.id} style={{marginBottom:12}}>
+          <label style={lbl}>{labelFor(f)}{f.required?" *":""}</label>
+          {f.type==="select"
+            ? <select value={fieldVals[f.id]||""} onChange={e=>setField(f.id,e.target.value)} style={{...inp,cursor:"pointer"}}><option value="">{t.selectOption||"Select…"}</option>{(f.options||[]).map((o,i)=><option key={i} value={o}>{o}</option>)}</select>
+            : f.type==="date"
+            ? <input type="date" value={fieldVals[f.id]||""} onChange={e=>setField(f.id,e.target.value)} style={inp}/>
+            : <input value={fieldVals[f.id]||""} onChange={e=>setField(f.id,e.target.value)} placeholder={f.placeholder||""} style={inp}/>}
+        </div>))}
+      </div>}
       <div style={{padding:"12px 14px",borderRadius:8,background:"rgba(251,191,36,0.08)",border:"1px solid rgba(251,191,36,0.15)",color:C.text,fontSize:12,lineHeight:1.6,marginBottom:16}}><strong style={{color:C.targetYellow}}>Declaration:</strong><br/>{t.declaration}</div>
       <div style={{marginBottom:14}}><div style={lbl}>{t.typeName}</div><input value={typedName} onChange={e=>setTypedName(e.target.value)} placeholder={t.fullName} style={inp}/></div>
       <div style={lbl}>{t.signBelow}</div>
       <div style={{border:`1px solid ${C.border}`,borderRadius:10,overflow:"hidden",background:C.surfaceAlt,marginBottom:12,position:"relative"}}><canvas ref={canvasRef} width={320} height={120} style={{display:"block",width:"100%",height:120,cursor:"crosshair",touchAction:"none"}} onMouseDown={sd} onMouseMove={mv} onMouseUp={ed} onMouseLeave={ed} onTouchStart={sd} onTouchMove={mv} onTouchEnd={ed}/>{!hasDrawn&&<div style={{position:"absolute",top:"50%",left:"50%",transform:"translate(-50%,-50%)",color:C.textDim,fontSize:13,pointerEvents:"none"}}>{t.signHere}</div>}</div>
-      <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}><button onClick={clearSig} style={{padding:"7px 14px",borderRadius:7,border:`1px solid ${C.border}`,background:"transparent",color:C.textMuted,fontWeight:600,fontSize:12,cursor:"pointer"}}>{t.clear}</button><button onClick={onCancel} style={{padding:"7px 14px",borderRadius:7,border:`1px solid ${C.border}`,background:"transparent",color:C.textMuted,fontWeight:600,fontSize:12,cursor:"pointer"}}>{t.cancel}</button><button onClick={()=>canSign&&onSign(canvasRef.current.toDataURL("image/png"),typedName.trim())} style={{padding:"7px 18px",borderRadius:7,border:"none",background:C.green,color:"#fff",fontWeight:600,fontSize:12,cursor:"pointer",opacity:canSign?1:0.4}}>{t.confirmSign}</button></div>
+      <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}><button onClick={clearSig} style={{padding:"7px 14px",borderRadius:7,border:`1px solid ${C.border}`,background:"transparent",color:C.textMuted,fontWeight:600,fontSize:12,cursor:"pointer"}}>{t.clear}</button><button onClick={onCancel} style={{padding:"7px 14px",borderRadius:7,border:`1px solid ${C.border}`,background:"transparent",color:C.textMuted,fontWeight:600,fontSize:12,cursor:"pointer"}}>{t.cancel}</button><button onClick={()=>canSign&&onSign(canvasRef.current.toDataURL("image/png"),typedName.trim(),fieldVals)} style={{padding:"7px 18px",borderRadius:7,border:"none",background:C.green,color:"#fff",fontWeight:600,fontSize:12,cursor:"pointer",opacity:canSign?1:0.4}}>{t.confirmSign}</button></div>
     </div>}
   </div>);
 }
@@ -1176,7 +1204,7 @@ export default function App() {
   const [showEditEmp, setShowEditEmp] = useState(false);
   const [editName, setEditName] = useState(""); const [editUsername, setEditUsername] = useState(""); const [editRole, setEditRole] = useState(""); const [editPin, setEditPin] = useState(""); const [editAccType, setEditAccType] = useState("employee"); const [editEmpType, setEditEmpType] = useState("permanent"); const [editStartDate, setEditStartDate] = useState(""); const [editEndDate, setEditEndDate] = useState(""); const [editPhone, setEditPhone] = useState("");
   const [nN, sNN] = useState(""); const [nR, sNR] = useState("picker"); const [nP, sNP] = useState(""); const [nSD, sNSD] = useState(todayDate()); const [nTP, sNTP] = useState(true); const [nUN, sNUN] = useState(""); const [nRole, sNRole] = useState("employee");
-  const [nDN, sNDN] = useState(""); const [nDT, sNDT] = useState("sop"); const [nDU, sNDU] = useState(""); const [nDC, sNDC] = useState(""); const [nRM, sNRM] = useState("12");
+  const [nDN, sNDN] = useState(""); const [nDT, sNDT] = useState("sop"); const [nDU, sNDU] = useState(""); const [nDC, sNDC] = useState(""); const [nRM, sNRM] = useState("12"); const [nFields, sNFields] = useState([]);
   const [nPR, sNPR] = useState(""); const [nPD, sNPD] = useState(todayDate()); const [nPW, sNPW] = useState("");
   const [obOpenDocId, setObOpenDocId] = useState(null); const [obReviewId, setObReviewId] = useState(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -1281,8 +1309,8 @@ export default function App() {
   const remE = async (id) => { await deleteEmp(id); if (selId === id) { setSelId(null); setView("employees"); } };
   const addD = async () => {
     if (!nDN.trim()) return;
-    const doc = { id: "d" + Date.now(), name: nDN.trim(), type: nDT, url: nDU.trim(), assignedTo: ["all"], contractText: nDT === "contract" ? nDC : "", reviewMonths: nDT === "sop" ? parseInt(nRM) || 12 : 0 };
-    await saveDoc(doc); sNDN(""); sNDT("sop"); sNDU(""); sNDC(""); sNRM("12"); setShowAD(false);
+    const doc = { id: "d" + Date.now(), name: nDN.trim(), type: nDT, url: nDU.trim(), assignedTo: ["all"], contractText: nDT === "contract" ? nDC : "", reviewMonths: nDT === "sop" ? parseInt(nRM) || 12 : 0, fields: nDT === "contract" ? nFields.filter(f => (f.label || "").trim()) : [] };
+    await saveDoc(doc); sNDN(""); sNDT("sop"); sNDU(""); sNDC(""); sNRM("12"); sNFields([]); setShowAD(false);
   };
   const remD = async (did) => {
     await deleteDoc(did);
@@ -1337,8 +1365,8 @@ export default function App() {
   const reviewSOP = async (empId, docId) => {
     await applyDocCheck(empId, docId, { date: todayDate(), dateTime: nowDateTime(), sig: null, signedBy: nameFor(empId) });
   };
-  const signContract = async (empId, docId, sigData, typedName) => {
-    await applyDocCheck(empId, docId, { date: todayDate(), dateTime: nowDateTime(), sig: sigData, signedBy: nameFor(empId), typedName });
+  const signContract = async (empId, docId, sigData, typedName, fieldValues) => {
+    await applyDocCheck(empId, docId, { date: todayDate(), dateTime: nowDateTime(), sig: sigData, signedBy: nameFor(empId), typedName, fieldValues: fieldValues || {}, status: "signed", signedConfirmedAt: nowDateTime() });
     setSigDocId(null);
   };
   // Contract: employee opens Adobe link → auto-mark as "opened"
@@ -1485,6 +1513,7 @@ export default function App() {
                 {isSigned ? <>✅ {t.signed} · {t.confirmedAt || "Confirmed"} {chk.signedConfirmedAt || chk.dateTime}</> :
                  isOpened ? <>📨 {t.opened || "Opened"} {chk.dateTime} · {t.awaitingSignature || "Awaiting signature"}</> : null}
               </div>}
+              {isContract && isSigned && chk.fieldValues && Object.keys(chk.fieldValues).length > 0 && <div style={{ fontSize: 10, color: C.textMuted, marginTop: 3 }}>{(doc.fields || []).filter(f => chk.fieldValues[f.id]).map(f => `${f.label}: ${chk.fieldValues[f.id]}`).join(" · ")}</div>}
               {!isContract && done && <div style={{ fontSize: 10, color: isOverdue ? C.red : isDueSoon ? C.amber : C.textMuted, fontFamily: "'JetBrains Mono', monospace", marginTop: 2 }}>
                 {t.reviewedAt} {chk.dateTime || chk.date}{isOverdue ? " · ⚠ REVIEW OVERDUE" : isDueSoon ? " · Review due soon" : doc.reviewMonths ? ` · Next review: ${doc.reviewMonths}mo` : ""}
               </div>}
@@ -1497,7 +1526,8 @@ export default function App() {
             {isContract && isOpened && isMgr && <button onClick={() => markContractSigned(emp.id, doc.id)} style={{ padding: "5px 12px", borderRadius: 6, border: "none", background: C.green, color: "#fff", fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{t.markSigned || "Mark as Signed"}</button>}
             {/* SOP: show review button if not done, or if overdue/due soon for re-review */}
             {!isContract && (!done || needsReReview) && !confirmCheck && !isMgr && <button onClick={() => setConfirmCheck(true)} style={{ padding: "5px 12px", borderRadius: 6, border: "none", background: isOverdue ? C.red : C.accent, color: "#fff", fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{needsReReview ? "Re-review" : t.markReviewed}</button>}
-            {isContract && !chk && !isMgr && !doc.url && <span style={{ fontSize: 11, color: C.textDim }}>{t.noLink || "No link added"}</span>}
+            {isContract && doc.contractText && !isMgr && !isSigned && <button onClick={() => setSigDocId(doc.id)} style={{ padding: "5px 12px", borderRadius: 6, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{t.reviewSign || "Sign Contract"}</button>}
+            {isContract && !chk && !isMgr && !doc.url && !doc.contractText && <span style={{ fontSize: 11, color: C.textDim }}>{t.noLink || "No link added"}</span>}
           </div>
         </div>
         {/* SOP checkbox confirmation */}
@@ -1641,6 +1671,7 @@ export default function App() {
           )}
         </div>
         {viewSig && <Modal onClose={() => setViewSig(null)}><h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>{t.signature}</h3><img src={viewSig} alt="Sig" style={{ width: "100%", borderRadius: 8, border: `1px solid ${C.border}`, background: C.surfaceAlt }} /><div style={{ textAlign: "right", marginTop: 12 }}><button onClick={() => setViewSig(null)} style={{ padding: "8px 18px", borderRadius: 7, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.close}</button></div></Modal>}
+        {sigDocId && (() => { const d = docs.find(x => x.id === sigDocId); if (!d) return null; return (<Modal onClose={() => setSigDocId(null)} wide><h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>{d.name}</h3><div style={{ fontSize: 12, color: C.textMuted, marginBottom: 14 }}>{t.reviewSign || "Sign Contract"}</div><ContractSignFlow doc={d} emp={empSelfView} lang={lang} t={t} onSign={(sig, name, fv) => signContract(empSelfView.id, d.id, sig, name, fv)} onCancel={() => setSigDocId(null)} /></Modal>); })()}
       </div>
     );
   }
@@ -1740,6 +1771,21 @@ export default function App() {
             <div style={{ marginBottom: 12 }}><label style={lbl}>{t.linkToDoc}</label><input value={nDU} onChange={e => sNDU(e.target.value)} placeholder="https://drive.google.com/..." style={inp} /><div style={{ fontSize: 11, color: C.textDim, marginTop: 4 }}>{t.linkHint}</div></div>
             {nDT === "sop" && <div style={{ marginBottom: 12 }}><label style={lbl}>Review Period (months)</label><input type="number" min="1" max="60" value={nRM} onChange={e => sNRM(e.target.value)} placeholder="12" style={inp} /><div style={{ fontSize: 11, color: C.textDim, marginTop: 4 }}>Employees will be prompted to re-review after this period</div></div>}
             {nDT === "contract" && <div style={{ marginBottom: 12 }}><label style={lbl}>{t.contractText}</label><textarea value={nDC} onChange={e => sNDC(e.target.value)} placeholder="Paste the full contract wording here..." rows={10} style={{ ...inp, resize: "vertical", lineHeight: 1.6 }} /><div style={{ fontSize: 11, color: C.textDim, marginTop: 4 }}>{t.contractTextHint}</div></div>}
+            {nDT === "contract" && <div style={{ marginBottom: 12 }}>
+              <label style={lbl}>Fill-in fields (optional)</label>
+              <div style={{ fontSize: 11, color: C.textDim, marginBottom: 8 }}>Dropdowns, dates or text the worker completes before signing. Put {"{{"}token{"}}"} in the wording above to drop an answer inline.</div>
+              {nFields.map((f, idx) => (<div key={idx} style={{ border: `1px solid ${C.border}`, borderRadius: 8, padding: 10, marginBottom: 8 }}>
+                <div style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
+                  <input value={f.label} onChange={e => { const v = [...nFields]; v[idx] = { ...f, label: e.target.value, id: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) }; sNFields(v); }} placeholder="Field label (e.g. Where you will live)" style={{ ...inp, flex: 1, minWidth: 140, padding: "7px 10px", fontSize: 12 }} />
+                  <select value={f.type} onChange={e => { const v = [...nFields]; v[idx] = { ...f, type: e.target.value }; sNFields(v); }} style={{ ...inp, width: 112, padding: "7px 10px", fontSize: 12, cursor: "pointer" }}><option value="text">Text</option><option value="select">Dropdown</option><option value="date">Date</option></select>
+                  <button onClick={() => sNFields(nFields.filter((_, i) => i !== idx))} style={{ background: C.redSoft, border: "none", color: C.red, borderRadius: 6, padding: "0 10px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>✕</button>
+                </div>
+                {f.type === "select" && <textarea value={(f.options || []).join("\n")} onChange={e => { const v = [...nFields]; v[idx] = { ...f, options: e.target.value.split("\n").map(s => s.trim()).filter(Boolean) }; sNFields(v); }} placeholder="One option per line (e.g. Home Yard)" rows={3} style={{ ...inp, fontSize: 12, resize: "vertical", marginBottom: 6 }} />}
+                <label onClick={() => { const v = [...nFields]; v[idx] = { ...f, required: !f.required }; sNFields(v); }} style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", fontSize: 11, color: f.required ? C.accent : C.textMuted }}><span style={{ width: 14, height: 14, borderRadius: 4, border: `1.5px solid ${f.required ? C.accent : C.textDim}`, background: f.required ? C.accent : "transparent", display: "inline-block" }} />Required</label>
+                {f.id && <span style={{ fontSize: 10, color: C.textDim, marginLeft: 10, fontFamily: "'JetBrains Mono', monospace" }}>token: {"{{"}{f.id}{"}}"}</span>}
+              </div>))}
+              <button onClick={() => sNFields([...nFields, { id: "", label: "", type: "text", options: [], required: true }])} style={{ background: "transparent", border: `1px dashed ${C.border}`, color: C.accent, padding: "6px 12px", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>+ Add field</button>
+            </div>}
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button onClick={() => setShowAD(false)} style={{ padding: "9px 18px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.textMuted, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.cancel}</button><button onClick={addD} style={{ padding: "9px 22px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", opacity: nDN.trim() ? 1 : 0.4 }}>{t.add}</button></div>
           </Modal>}
         </div>)}
