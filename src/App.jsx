@@ -88,7 +88,7 @@ function useDocs() {
     if (data) setDocs(data.map(d => ({
       id: d.id, name: d.name, type: d.type, url: d.url || "",
       assignedTo: d.assigned_to || ["all"], contractText: d.contract_text || "",
-      reviewMonths: d.review_months || 12, fields: d.fields || []
+      reviewMonths: d.review_months || 12, fields: d.fields || [], translations: d.translations || {}
     })));
     } catch (e) { console.error("PeopleTrack: failed to load documents", e); }
     finally { setLoaded(true); }
@@ -100,7 +100,7 @@ function useDocs() {
     await supabase.from("documents").upsert({
       id: doc.id, name: doc.name, type: doc.type, url: doc.url,
       assigned_to: doc.assignedTo, contract_text: doc.contractText,
-      review_months: doc.reviewMonths || 12, fields: doc.fields || []
+      review_months: doc.reviewMonths || 12, fields: doc.fields || [], translations: doc.translations || {}
     });
     await fetchDocs();
   }, [fetchDocs]);
@@ -119,7 +119,7 @@ function useDocs() {
         supabase.from("documents").upsert({
           id: doc.id, name: doc.name, type: doc.type, url: doc.url,
           assigned_to: doc.assignedTo, contract_text: doc.contractText,
-          review_months: doc.reviewMonths || 12, fields: doc.fields || []
+          review_months: doc.reviewMonths || 12, fields: doc.fields || [], translations: doc.translations || {}
         }).then(() => {});
       }
     });
@@ -282,6 +282,23 @@ async function translateText(text, targetLang) {
     if (data.error) { console.error("Translation API error:", data.error, data.details || ""); return "[TRANSLATION ERROR: " + data.error + "] " + text; }
     return data.translated || text;
   } catch (e) { console.error("Translation fetch error:", e); return "[FETCH ERROR] " + text; }
+}
+
+// Pre-translate a contract (text + field labels) into every non-English language
+// once, so workers open it instantly. Returns { [lang]: { text, labels } }.
+async function buildTranslations(text, fields) {
+  const langs = Object.keys(LANG_NAMES).filter(l => l !== "en");
+  const out = {};
+  await Promise.all(langs.map(async (l) => {
+    const [tText, labelResults] = await Promise.all([
+      text ? translateText(text, l) : Promise.resolve(""),
+      Promise.all((fields || []).map(f => translateText(f.label, l))),
+    ]);
+    const labels = {};
+    (fields || []).forEach((f, i) => { labels[f.id] = labelResults[i]; });
+    out[l] = { text: tText, labels };
+  }));
+  return out;
 }
 
 function downloadCert(docName, chk) {
@@ -772,7 +789,7 @@ function LangSel({ lang, setLang }) {
   return (<select value={lang} onChange={e=>setLang(e.target.value)} style={{ padding:"6px 10px",borderRadius:7,border:`1px solid ${C.border}`,background:C.surfaceAlt,color:C.text,fontSize:12,outline:"none",cursor:"pointer",fontFamily:"inherit" }}>{Object.entries(LL).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>);
 }
 
-function ContractSignFlow({ doc, emp, lang, t, onSign, onCancel }) {
+function ContractSignFlow({ doc, emp, lang, t, onSign, onCancel, onCache }) {
   const scrollRef = useRef(null); const canvasRef = useRef(null); const drawing = useRef(false);
   const [scrolledOk, setScrolledOk] = useState(false);
   const [readOk, setReadOk] = useState(false);
@@ -785,17 +802,27 @@ function ContractSignFlow({ doc, emp, lang, t, onSign, onCancel }) {
   const [trLabels, setTrLabels] = useState({});
   const ct = doc.contractText || "";
   const needsTr = lang !== "en" && ct;
-  useEffect(() => { if(needsTr){ setTranslating(true); translateText(ct,lang).then(t=>{ setTranslated(t); setTranslating(false); }); } }, [ct,lang,needsTr]);
-  // Translate the fill-in field labels into the chosen language (values stay as entered)
   const fieldsKey = fields.map(f => f.id + "|" + f.label).join("~");
+  // Prefer a pre-translated (cached) version so the worker opens it instantly;
+  // otherwise translate live and hand the result back to be cached for next time.
   useEffect(() => {
-    if (lang === "en" || !fields.length) { setTrLabels({}); return; }
+    if (lang === "en") { setTranslated(""); setTrLabels({}); setTranslating(false); return; }
+    const cached = doc.translations && doc.translations[lang];
+    if (cached && cached.text !== undefined) { setTranslated(cached.text || ""); setTrLabels(cached.labels || {}); setTranslating(false); return; }
     let cancelled = false;
-    Promise.all(fields.map(f => translateText(f.label, lang).then(tx => [f.id, tx])))
-      .then(pairs => { if (!cancelled) setTrLabels(Object.fromEntries(pairs)); });
+    setTranslating(true);
+    Promise.all([
+      ct ? translateText(ct, lang) : Promise.resolve(""),
+      Promise.all(fields.map(f => translateText(f.label, lang).then(tx => [f.id, tx]))),
+    ]).then(([tText, labelPairs]) => {
+      if (cancelled) return;
+      const labels = Object.fromEntries(labelPairs);
+      setTranslated(tText); setTrLabels(labels); setTranslating(false);
+      if (onCache) onCache(lang, { text: tText, labels });
+    });
     return () => { cancelled = true; };
-  }, [lang, fieldsKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const labelFor = (f) => trLabels[f.id] || f.label;
+  }, [lang, ct, fieldsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const labelFor = (f) => lang === "en" ? f.label : (trLabels[f.id] || f.label);
   const translatedText = needsTr ? (translated||ct) : ct;
   // Fill any {{fieldId}} placeholders in the contract text with the worker's answers
   const displayText = translatedText.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, id) => (fieldVals[id] || "______"));
@@ -1204,7 +1231,7 @@ export default function App() {
   const [showEditEmp, setShowEditEmp] = useState(false);
   const [editName, setEditName] = useState(""); const [editUsername, setEditUsername] = useState(""); const [editRole, setEditRole] = useState(""); const [editPin, setEditPin] = useState(""); const [editAccType, setEditAccType] = useState("employee"); const [editEmpType, setEditEmpType] = useState("permanent"); const [editStartDate, setEditStartDate] = useState(""); const [editEndDate, setEditEndDate] = useState(""); const [editPhone, setEditPhone] = useState("");
   const [nN, sNN] = useState(""); const [nR, sNR] = useState("picker"); const [nP, sNP] = useState(""); const [nSD, sNSD] = useState(todayDate()); const [nTP, sNTP] = useState(true); const [nUN, sNUN] = useState(""); const [nRole, sNRole] = useState("employee");
-  const [nDN, sNDN] = useState(""); const [nDT, sNDT] = useState("sop"); const [nDU, sNDU] = useState(""); const [nDC, sNDC] = useState(""); const [nRM, sNRM] = useState("12"); const [nFields, sNFields] = useState([]);
+  const [nDN, sNDN] = useState(""); const [nDT, sNDT] = useState("sop"); const [nDU, sNDU] = useState(""); const [nDC, sNDC] = useState(""); const [nRM, sNRM] = useState("12"); const [nFields, sNFields] = useState([]); const [savingDoc, setSavingDoc] = useState(false);
   const [nPR, sNPR] = useState(""); const [nPD, sNPD] = useState(todayDate()); const [nPW, sNPW] = useState("");
   const [obOpenDocId, setObOpenDocId] = useState(null); const [obReviewId, setObReviewId] = useState(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -1308,8 +1335,14 @@ export default function App() {
   };
   const remE = async (id) => { await deleteEmp(id); if (selId === id) { setSelId(null); setView("employees"); } };
   const addD = async () => {
-    if (!nDN.trim()) return;
-    const doc = { id: "d" + Date.now(), name: nDN.trim(), type: nDT, url: nDU.trim(), assignedTo: ["all"], contractText: nDT === "contract" ? nDC : "", reviewMonths: nDT === "sop" ? parseInt(nRM) || 12 : 0, fields: nDT === "contract" ? nFields.filter(f => (f.label || "").trim()) : [] };
+    if (!nDN.trim() || savingDoc) return;
+    const cfields = nDT === "contract" ? nFields.filter(f => (f.label || "").trim()) : [];
+    const doc = { id: "d" + Date.now(), name: nDN.trim(), type: nDT, url: nDU.trim(), assignedTo: ["all"], contractText: nDT === "contract" ? nDC : "", reviewMonths: nDT === "sop" ? parseInt(nRM) || 12 : 0, fields: cfields, translations: {} };
+    if (nDT === "contract" && nDC.trim()) {
+      setSavingDoc(true);
+      try { doc.translations = await buildTranslations(nDC, cfields); } catch (e) { console.error("Pre-translate failed", e); }
+      setSavingDoc(false);
+    }
     await saveDoc(doc); sNDN(""); sNDT("sop"); sNDU(""); sNDC(""); sNRM("12"); sNFields([]); setShowAD(false);
   };
   const remD = async (did) => {
@@ -1671,7 +1704,7 @@ export default function App() {
           )}
         </div>
         {viewSig && <Modal onClose={() => setViewSig(null)}><h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>{t.signature}</h3><img src={viewSig} alt="Sig" style={{ width: "100%", borderRadius: 8, border: `1px solid ${C.border}`, background: C.surfaceAlt }} /><div style={{ textAlign: "right", marginTop: 12 }}><button onClick={() => setViewSig(null)} style={{ padding: "8px 18px", borderRadius: 7, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.close}</button></div></Modal>}
-        {sigDocId && (() => { const d = docs.find(x => x.id === sigDocId); if (!d) return null; return (<Modal onClose={() => setSigDocId(null)} wide><h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>{d.name}</h3><div style={{ fontSize: 12, color: C.textMuted, marginBottom: 14 }}>{t.reviewSign || "Sign Contract"}</div><ContractSignFlow doc={d} emp={empSelfView} lang={lang} t={t} onSign={(sig, name, fv) => signContract(empSelfView.id, d.id, sig, name, fv)} onCancel={() => setSigDocId(null)} /></Modal>); })()}
+        {sigDocId && (() => { const d = docs.find(x => x.id === sigDocId); if (!d) return null; return (<Modal onClose={() => setSigDocId(null)} wide><h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>{d.name}</h3><div style={{ fontSize: 12, color: C.textMuted, marginBottom: 14 }}>{t.reviewSign || "Sign Contract"}</div><ContractSignFlow doc={d} emp={empSelfView} lang={lang} t={t} onSign={(sig, name, fv) => signContract(empSelfView.id, d.id, sig, name, fv)} onCancel={() => setSigDocId(null)} onCache={(lg, payload) => saveDoc({ ...d, translations: { ...(d.translations || {}), [lg]: payload } })} /></Modal>); })()}
       </div>
     );
   }
@@ -1786,7 +1819,8 @@ export default function App() {
               </div>))}
               <button onClick={() => sNFields([...nFields, { id: "", label: "", type: "text", options: [], required: true }])} style={{ background: "transparent", border: `1px dashed ${C.border}`, color: C.accent, padding: "6px 12px", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>+ Add field</button>
             </div>}
-            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button onClick={() => setShowAD(false)} style={{ padding: "9px 18px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.textMuted, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.cancel}</button><button onClick={addD} style={{ padding: "9px 22px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", opacity: nDN.trim() ? 1 : 0.4 }}>{t.add}</button></div>
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button onClick={() => setShowAD(false)} style={{ padding: "9px 18px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.textMuted, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.cancel}</button><button onClick={addD} disabled={savingDoc} style={{ padding: "9px 22px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: savingDoc ? "default" : "pointer", opacity: nDN.trim() && !savingDoc ? 1 : 0.4 }}>{savingDoc ? "Translating…" : t.add}</button></div>
+            {savingDoc && <div style={{ fontSize: 11, color: C.textMuted, textAlign: "right", marginTop: 6 }}>Pre-translating into all languages so workers open it instantly — this can take a few seconds.</div>}
           </Modal>}
         </div>)}
 
