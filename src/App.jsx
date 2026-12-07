@@ -12,42 +12,72 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { supabase, signIn, signOut, getUser, onAuthChange } from "./supabaseClient.js";
 
 // ── Supabase data hooks ──
+// Safe (non-sensitive) employee columns a supervisor is allowed to read. The
+// hidden columns (pin, phone, pay, DOB, RTW, private_notes…) are column-revoked
+// at the database, so managers read the full row through the app_employees_full
+// RPC and supervisors get only this list.
+const EMP_SAFE_COLS = "id, name, role, username, account_type, archived, is_driver, employment_type_id, employment_type, start_date, end_date, employment_start_date, employment_end_date, pick_history, doc_checks, notes, track_pick_rate, pick_start_week, onboarding_status, onboarding_required, company_id, pay_period, set_start_time, set_end_time";
+
+function mapEmpRow(e) {
+  return {
+    id: e.id, name: e.name, role: e.role, pin: e.pin || "", username: e.username || "",
+    accountType: e.account_type || "employee",
+    employmentType: e.employment_type || "permanent",
+    phone: e.phone || "",
+    startDate: e.start_date, endDate: e.end_date || "",
+    pickHistory: e.pick_history || [],
+    docChecks: e.doc_checks || {}, notes: e.notes || "", privateNotes: e.private_notes || "",
+    trackPickRate: e.track_pick_rate !== false,
+    pickStartWeek: e.pick_start_week || 1,
+    archived: e.archived || false
+  };
+}
+
+function empToRow(emp) {
+  return {
+    id: emp.id, name: emp.name, role: emp.role, pin: emp.pin, username: emp.username || "",
+    account_type: emp.accountType || "employee", archived: emp.archived || false,
+    employment_type: emp.employmentType || "permanent",
+    phone: emp.phone || "",
+    start_date: emp.startDate, end_date: emp.endDate || null,
+    pick_history: emp.pickHistory,
+    doc_checks: emp.docChecks, notes: emp.notes, private_notes: emp.privateNotes,
+    track_pick_rate: emp.trackPickRate !== false
+  };
+}
+
 function useEmployees() {
   const [emps, setEmps] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const roleRef = useRef(null);
 
-  const fetchEmps = useCallback(async () => {
+  // role: 'manager' → full rows via RPC; 'supervisor' → safe columns only;
+  // anything else (employee / no-access / signed-out) → no list needed.
+  const fetchEmps = useCallback(async (role) => {
+    if (role !== undefined) roleRef.current = role;
+    const r = roleRef.current;
     try {
-    const { data } = await supabase.from("employees").select("*");
-    if (data) setEmps(data.map(e => ({
-      id: e.id, name: e.name, role: e.role, pin: e.pin, username: e.username || "",
-      accountType: e.account_type || "employee",
-      employmentType: e.employment_type || "permanent",
-      phone: e.phone || "",
-      startDate: e.start_date, endDate: e.end_date || "",
-      pickHistory: e.pick_history || [],
-      docChecks: e.doc_checks || {}, notes: e.notes || "", privateNotes: e.private_notes || "",
-      trackPickRate: e.track_pick_rate !== false,
-      pickStartWeek: e.pick_start_week || 1,
-      archived: e.archived || false
-    })).sort((a, b) => a.name.localeCompare(b.name)));
+      let data = [];
+      if (r === "manager") {
+        const res = await supabase.rpc("app_employees_full");
+        data = res.data || [];
+      } else if (r === "supervisor") {
+        const res = await supabase.from("employees").select(EMP_SAFE_COLS);
+        data = res.data || [];
+      }
+      setEmps(data.map(mapEmpRow).sort((a, b) => a.name.localeCompare(b.name)));
     } catch (e) { console.error("PeopleTrack: failed to load employees", e); }
     finally { setLoaded(true); }
   }, []);
 
-  useEffect(() => { fetchEmps(); }, [fetchEmps]);
+  // Don't block the login screen on employee data: the list is fetched only
+  // once a manager/supervisor session is known (via refresh(role)).
+  useEffect(() => { setLoaded(true); }, []);
 
   const saveEmp = useCallback(async (emp) => {
-    await supabase.from("employees").upsert({
-      id: emp.id, name: emp.name, role: emp.role, pin: emp.pin, username: emp.username || "",
-      account_type: emp.accountType || "employee", archived: emp.archived || false,
-      employment_type: emp.employmentType || "permanent",
-      phone: emp.phone || "",
-      start_date: emp.startDate, end_date: emp.endDate || null,
-      pick_history: emp.pickHistory,
-      doc_checks: emp.docChecks, notes: emp.notes, private_notes: emp.privateNotes,
-      track_pick_rate: emp.trackPickRate !== false
-    });
+    // Managers only. supabase-js .upsert() is refused under the column-level
+    // SELECT grants, so saves go through the manager-only SECURITY DEFINER fn.
+    await supabase.rpc("app_save_employee", { p: empToRow(emp) });
     await fetchEmps();
   }, [fetchEmps]);
 
@@ -63,16 +93,7 @@ function useEmployees() {
     next.forEach(emp => {
       const old = emps.find(e => e.id === emp.id);
       if (!old || JSON.stringify(old) !== JSON.stringify(emp)) {
-        supabase.from("employees").upsert({
-          id: emp.id, name: emp.name, role: emp.role, pin: emp.pin, username: emp.username || "",
-          account_type: emp.accountType || "employee", archived: emp.archived || false,
-          employment_type: emp.employmentType || "permanent",
-          phone: emp.phone || "",
-          start_date: emp.startDate, end_date: emp.endDate || null,
-          pick_history: emp.pickHistory,
-          doc_checks: emp.docChecks, notes: emp.notes, private_notes: emp.privateNotes,
-          track_pick_rate: emp.trackPickRate !== false
-        }).then(() => {});
+        supabase.rpc("app_save_employee", { p: empToRow(emp) }).then(() => {});
       }
     });
   }, saveEmp, deleteEmp, loaded, refresh: fetchEmps };
@@ -126,21 +147,6 @@ function useDocs() {
   }, saveDoc, deleteDoc, loaded, refresh: fetchDocs };
 }
 
-function useSettings() {
-  const [managerPin, setManagerPin] = useState("0000");
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    (async () => {
-      try {
-    const { data } = await supabase.from("settings").select("*").eq("key", "managerPin").single();
-      if (data) setManagerPin(data.value);
-      } catch (e) { console.error("PeopleTrack: failed to load settings", e); }
-    finally { setLoaded(true); }
-    })();
-  }, []);
-  return { managerPin, loaded };
-}
-
 // Language stored locally per device (intentionally - each person picks their own)
 function useLang() {
   const [lang, setLang] = useState(() => {
@@ -168,18 +174,34 @@ function useOnboardingDocs() {
 function useOnboardingSubs() {
   const [subs, setSubs] = useState([]);
   const [loaded, setLoaded] = useState(false);
-  const fetch_ = useCallback(async () => {
-    // Deliberately exclude signature_png / manager_signature_png: they are large
-    // base64 images (~2 MB across the table) and this list is refetched every 30s.
-    // Signatures are fetched per-submission via fetchSubSignatures() when viewed.
+  const roleRef = useRef(null);
+  const fetch_ = useCallback(async (role) => {
+    if (role !== undefined) roleRef.current = role;
+    const r = roleRef.current;
     try {
-    const { data } = await supabase.from("onboarding_submissions").select("id, employee_id, document_id, submitted_at, reviewed_at, reviewed_by, answers, status, flag_reasons, manager_notes, created_at, updated_at");
-    if (data) setSubs(data);
+      if (r === "manager") {
+        // Deliberately exclude signature_png / manager_signature_png: they are large
+        // base64 images (~2 MB across the table) and this list is refetched every 30s.
+        // Signatures are fetched per-submission via fetchSubSignatures() when viewed.
+        const { data } = await supabase.from("onboarding_submissions").select("id, employee_id, document_id, submitted_at, reviewed_at, reviewed_by, answers, status, flag_reasons, manager_notes, created_at, updated_at");
+        setSubs(data || []);
+      } else if (r === "supervisor") {
+        // Supervisor sees status only — never answers or signatures.
+        const { data } = await supabase.rpc("app_onboarding_status");
+        setSubs((data || []).map(s => ({
+          id: `${s.employee_id}_${s.document_id}`,
+          employee_id: s.employee_id, document_id: s.document_id,
+          status: s.status, submitted_at: s.submitted_at, reviewed_at: s.reviewed_at,
+        })));
+      } else {
+        setSubs([]);
+      }
     } catch (e) { console.error("PeopleTrack: failed to load onboarding submissions", e); }
     finally { setLoaded(true); }
   }, []);
-  useEffect(() => { fetch_(); }, [fetch_]);
+  useEffect(() => { setLoaded(true); }, []);
   const saveSub = useCallback(async (sub) => {
+    // Managers only (supervisors never call this — the view is read-only for them).
     await supabase.from("onboarding_submissions").upsert(sub);
     await fetch_();
   }, [fetch_]);
@@ -1215,7 +1237,6 @@ function ManagerReviewDetail({ sub, doc, empName, onApprove, onReject, onBack, t
 export default function App() {
   const { emps, setEmps, saveEmp, deleteEmp, loaded: eL, refresh: refreshEmps } = useEmployees();
   const { docs, setDocs, saveDoc, deleteDoc, loaded: dL, refresh: refreshDocs } = useDocs();
-  const { managerPin, loaded: sL } = useSettings();
   const { obDocs, loaded: obDL, refresh: refreshObDocs } = useOnboardingDocs();
   const { subs: obSubs, loaded: obSL, saveSub: saveObSub, refresh: refreshObSubs } = useOnboardingSubs();
   const { audits, loaded: auL, saveAudit, deleteAudit, refresh: refreshAudits } = useAudits();
@@ -1248,9 +1269,9 @@ export default function App() {
 
   // Auto-refresh data every 30 seconds so changes show up across devices
   useEffect(() => {
-    const interval = setInterval(() => { refreshEmps(); refreshDocs(); refreshObSubs(); refreshAudits(); }, 30000);
+    const interval = setInterval(() => { refreshEmps(auth?.role); refreshDocs(); refreshObSubs(auth?.role); refreshAudits(); }, 30000);
     return () => clearInterval(interval);
-  }, [refreshEmps, refreshDocs, refreshObSubs, refreshAudits]);
+  }, [refreshEmps, refreshDocs, refreshObSubs, refreshAudits, auth?.role]);
 
   // Managers and supervisors sign in with a real Supabase account. Their role
   // (full manager vs limited supervisor) comes from their own staff record,
@@ -1259,15 +1280,21 @@ export default function App() {
   useEffect(() => {
     let alive = true;
     const applySession = async (u) => {
-      if (!u) { setAuth(a => (a && (a.role === "manager" || a.role === "supervisor")) ? null : a); return; }
-      let role = "manager", id = null;
+      if (!u) { setAuth(a => (a && (a.role === "manager" || a.role === "supervisor" || a.role === "none")) ? null : a); return; }
+      // Role comes from the database, never from a client-side default. A signed-in
+      // account that is neither a manager nor the supervisor gets no access.
+      let role = null;
       try {
-        const { data } = await supabase.from("employees").select("id, account_type").eq("email", u.email).maybeSingle();
-        if (data) { id = data.id; if ((data.account_type || "") === "supervisor") role = "supervisor"; }
+        const { data } = await supabase.rpc("app_my_role");
+        role = data || null; // 'manager' | 'supervisor' | null
       } catch {}
       if (!alive) return;
-      setAuth({ role, id, email: u.email });
-      refreshEmps(); refreshDocs(); refreshObSubs();
+      if (role === "manager" || role === "supervisor") {
+        setAuth({ role, id: null, email: u.email });
+        refreshEmps(role); refreshDocs(); refreshObSubs(role);
+      } else {
+        setAuth({ role: "none", id: null, email: u.email });
+      }
     };
     getUser().then(u => { if (alive && u) applySession(u); });
     // supabase-js holds an internal auth lock while this callback runs; querying
@@ -1278,7 +1305,7 @@ export default function App() {
   }, [refreshEmps, refreshDocs, refreshObSubs]);
 
   const t = T[lang] || T.en;
-  const loaded = eL && dL && sL && obDL && obSL && auL;
+  const loaded = eL && dL && obDL && obSL && auL;
   const isEmp = auth?.role === "employee";
   const empSelf = isEmp ? empRecord : null;
   const sel = emps.find(e => e.id === selId);
@@ -1556,7 +1583,7 @@ export default function App() {
             {!isContract && doc.url && <a href={doc.url} target="_blank" rel="noopener noreferrer" style={{ padding: "5px 10px", borderRadius: 6, border: `1px solid ${C.border}`, color: C.accent, fontWeight: 600, fontSize: 11, textDecoration: "none" }}>{t.viewDoc}</a>}
             {isContract && doc.url && !isMgr && <button onClick={() => openContractLink(emp.id, doc.id, doc.url)} style={{ padding: "5px 12px", borderRadius: 6, border: `1px solid ${C.border}`, background: "transparent", color: C.accent, fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{t.openDocument || "Open Document"}</button>}
             {isContract && doc.url && isMgr && <a href={doc.url} target="_blank" rel="noopener noreferrer" style={{ padding: "5px 10px", borderRadius: 6, border: `1px solid ${C.border}`, color: C.accent, fontWeight: 600, fontSize: 11, textDecoration: "none" }}>{t.viewDoc}</a>}
-            {isContract && isOpened && isMgr && <button onClick={() => markContractSigned(emp.id, doc.id)} style={{ padding: "5px 12px", borderRadius: 6, border: "none", background: C.green, color: "#fff", fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{t.markSigned || "Mark as Signed"}</button>}
+            {isContract && isOpened && isMgr && isManager && <button onClick={() => markContractSigned(emp.id, doc.id)} style={{ padding: "5px 12px", borderRadius: 6, border: "none", background: C.green, color: "#fff", fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{t.markSigned || "Mark as Signed"}</button>}
             {/* SOP: show review button if not done, or if overdue/due soon for re-review */}
             {!isContract && (!done || needsReReview) && !confirmCheck && !isMgr && <button onClick={() => setConfirmCheck(true)} style={{ padding: "5px 12px", borderRadius: 6, border: "none", background: isOverdue ? C.red : C.accent, color: "#fff", fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{needsReReview ? "Re-review" : t.markReviewed}</button>}
             {isContract && doc.contractText && !isMgr && !isSigned && <button onClick={() => setSigDocId(doc.id)} style={{ padding: "5px 12px", borderRadius: 6, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{t.reviewSign || "Sign Contract"}</button>}
@@ -1601,6 +1628,18 @@ export default function App() {
           <button onClick={mgrLogin} disabled={mgrBusy} style={{ width: "100%", padding: "12px", borderRadius: 10, border: "none", background: C.accent, color: "#fff", fontWeight: 700, fontSize: 14, cursor: mgrBusy ? "default" : "pointer", opacity: mgrBusy ? 0.6 : 1, marginBottom: 14 }}>{mgrBusy ? "Signing in…" : t.signIn}</button>
           <div onClick={() => { setMgrMode(false); setLErr(""); }} style={{ fontSize: 12, color: C.textMuted, cursor: "pointer", textDecoration: "underline" }}>← Employee sign in</div>
         </>)}
+      </div>
+    </div>
+  );
+
+  // ═══════ NO ACCESS (signed in, but not a manager or the supervisor) ═══════
+  if (auth.role === "none") return (
+    <div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", color: C.text }}>
+      <div style={{ ...card, width: 360, padding: 36, textAlign: "center" }}>
+        <div style={{ fontSize: 34, marginBottom: 12 }}>🔒</div>
+        <h1 style={{ fontSize: 20, fontWeight: 700, marginBottom: 8 }}>No access</h1>
+        <p style={{ color: C.textMuted, fontSize: 13, marginBottom: 24, lineHeight: 1.6 }}>This account isn't set up to use PeopleTrack. Please contact John if you think this is a mistake.</p>
+        <button onClick={managerSignOut} style={{ width: "100%", padding: "12px", borderRadius: 10, border: "none", background: C.accent, color: "#fff", fontWeight: 700, fontSize: 14, cursor: "pointer" }}>{t.signOut}</button>
       </div>
     </div>
   );
@@ -1829,8 +1868,8 @@ export default function App() {
           <h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 4 }}>Onboarding</h2>
           <p style={{ color: C.textMuted, marginBottom: 24, fontSize: 13 }}>Track new employee onboarding progress and review submissions</p>
 
-          {/* Review queue - flagged/submitted items */}
-          {(() => {
+          {/* Review queue - flagged/submitted items (managers only) */}
+          {isManager && (() => {
             const pendingSubs = obSubs.filter(s => s.status === "flagged" || s.status === "submitted");
             if (pendingSubs.length > 0 && !obReviewId) return (
               <div style={{ ...card, marginBottom: 20, borderLeft: `3px solid ${C.amber}` }}>
@@ -1853,8 +1892,8 @@ export default function App() {
             return null;
           })()}
 
-          {/* Review detail */}
-          {obReviewId && (() => {
+          {/* Review detail (managers only) */}
+          {isManager && obReviewId && (() => {
             const sub = obSubs.find(s => s.id === obReviewId);
             if (!sub) return null;
             const doc = obDocs.find(d => d.id === sub.document_id);
@@ -1890,7 +1929,7 @@ export default function App() {
                           const bgCol = st === "approved" ? C.greenSoft : st === "flagged" ? C.redSoft : st === "submitted" ? C.amberSoft : "transparent";
                           return <td key={d.id} style={{ textAlign: "center", padding: "6px", fontSize: 16, background: bgCol, verticalAlign: "middle" }}>
                             <div>{icon}</div>
-                            {sub && (st === "approved" || st === "submitted" || st === "flagged") && <button onClick={(e) => { e.stopPropagation(); downloadOnboardingCert(d, sub, emp.name); }} style={{ marginTop: 2, padding: "2px 6px", borderRadius: 4, border: `1px solid ${C.border}`, background: "transparent", color: C.accent, fontWeight: 600, fontSize: 9, cursor: "pointer" }}>📥</button>}
+                            {isManager && sub && (st === "approved" || st === "submitted" || st === "flagged") && <button onClick={(e) => { e.stopPropagation(); downloadOnboardingCert(d, sub, emp.name); }} style={{ marginTop: 2, padding: "2px 6px", borderRadius: 4, border: `1px solid ${C.border}`, background: "transparent", color: C.accent, fontWeight: 600, fontSize: 9, cursor: "pointer" }}>📥</button>}
                           </td>;
                         })}
                         <td style={{ textAlign: "center", padding: "10px 14px" }}>
@@ -2045,11 +2084,11 @@ export default function App() {
             <button onClick={() => setView("employees")} style={{ background: "transparent", border: "none", color: C.accent, cursor: "pointer", fontSize: 13, fontWeight: 600, marginBottom: 18, padding: 0 }}>{t.backToEmployees}</button>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20, flexWrap: "wrap", gap: 12 }}><div><h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 2 }}>{sel.name}{sel.archived ? " (Archived)" : ""}{sel.employmentType !== "permanent" ? <span style={{ marginLeft: 8, padding: "2px 8px", borderRadius: 5, fontSize: 12, fontWeight: 600, background: sel.employmentType === "seasonal" ? C.amberSoft : C.accentSoft, color: sel.employmentType === "seasonal" ? C.amber : C.accent }}>{sel.employmentType}</span> : ""}</h2><div style={{ color: C.textMuted, fontSize: 13 }}>{roleLabel(sel.role)}{sel.username ? ` · @${sel.username}` : ""} · {t.startDate}: {sel.startDate || "—"}{sel.endDate ? ` · End: ${sel.endDate}` : ""}</div></div><div style={{ display: "flex", gap: 8 }}>{isManager && <button onClick={() => openEditEmp(sel)} style={{ padding: "7px 14px", borderRadius: 7, border: `1px solid ${C.border}`, background: C.accentSoft, color: C.accent, fontWeight: 600, fontSize: 11, cursor: "pointer" }}>Edit</button>}{isManager && <button onClick={async () => { if (sel.archived) openRestore(sel); else await saveEmp({ ...sel, archived: true }); }} style={{ padding: "7px 14px", borderRadius: 7, border: `1px solid ${C.border}`, background: sel.archived ? C.greenSoft : C.amberSoft, color: sel.archived ? C.green : C.amber, fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{sel.archived ? "Restore" : "Archive"}</button>}{isManager && <button onClick={async () => { await saveEmp({ ...sel, trackPickRate: !showPick }); }} style={{ padding: "7px 14px", borderRadius: 7, border: `1px solid ${C.border}`, background: showPick ? C.accentSoft : "transparent", color: showPick ? C.accent : C.textDim, fontWeight: 600, fontSize: 11, cursor: "pointer" }}>{showPick ? "✓ " : ""}{t.pickRate}</button>}{isManager && <button onClick={() => { if (window.confirm(`${t.remove} ${sel.name}?`)) remE(sel.id); }} style={{ background: C.redSoft, border: "none", color: C.red, padding: "7px 16px", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer" }}>{t.removeEmployee}</button>}</div></div>
             <div style={{ display: "grid", gridTemplateColumns: showPick ? "1fr 1fr" : "1fr", gap: 18 }}>
-              {showPick && <div style={card}><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}><div><div style={{ fontWeight: 700, fontSize: 15 }}>{t.pickRateHistory}</div><div style={{ color: C.textMuted, fontSize: 12, marginTop: 2 }}>{t.weeklyTracking}</div></div><button onClick={() => openAddWeek(sel)} style={{ padding: "7px 14px", borderRadius: 7, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>{t.addWeek}</button></div><div style={{ overflowX: "auto", marginBottom: 8 }}><PickChart history={sel.pickHistory} width={420} height={160} t={t} /></div>{sel.pickHistory.length > 0 && <div style={{ maxHeight: 140, overflowY: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}><thead><tr style={{ borderBottom: `1px solid ${C.border}` }}><th style={{ fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, padding: "6px 8px", textAlign: "left", whiteSpace: "nowrap" }}>{t.wk}</th><th style={{ fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, padding: "6px 8px", textAlign: "left", whiteSpace: "nowrap" }}>{t.week}</th><th style={{ fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap" }}>{t.rate}</th><th style={{ fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap" }}>{t.target}</th><th style={{ width: 28 }}></th></tr></thead><tbody>{[...sel.pickHistory].reverse().map((p, i) => { const tgt = getTarget(p.wk); const met = p.rate >= tgt; return (<tr key={i} style={{ borderBottom: `1px solid ${C.border}` }}><td style={{ padding: "6px 8px", fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: C.textMuted }}>{p.wk}</td><td style={{ padding: "6px 8px", fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: C.textDim }}>{p.date}</td><td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: met ? C.green : C.red }}>{typeof p.rate === "number" ? p.rate.toFixed(1) : p.rate}</td><td style={{ padding: "6px 8px", textAlign: "right", fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: C.targetYellow }}>{typeof tgt === "number" ? tgt.toFixed(1) : tgt}</td><td style={{ padding: "6px 4px", textAlign: "right" }}><button onClick={async () => { const newHist = sel.pickHistory.filter((_, j) => j !== sel.pickHistory.length - 1 - i); await saveEmp({ ...sel, pickHistory: newHist }); }} style={{ background: "transparent", border: "none", color: C.textDim, cursor: "pointer", fontSize: 11 }}>✕</button></td></tr>); })}</tbody></table></div>}</div>}
+              {showPick && <div style={card}><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}><div><div style={{ fontWeight: 700, fontSize: 15 }}>{t.pickRateHistory}</div><div style={{ color: C.textMuted, fontSize: 12, marginTop: 2 }}>{t.weeklyTracking}</div></div>{isManager && <button onClick={() => openAddWeek(sel)} style={{ padding: "7px 14px", borderRadius: 7, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 12, cursor: "pointer" }}>{t.addWeek}</button>}</div><div style={{ overflowX: "auto", marginBottom: 8 }}><PickChart history={sel.pickHistory} width={420} height={160} t={t} /></div>{sel.pickHistory.length > 0 && <div style={{ maxHeight: 140, overflowY: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}><thead><tr style={{ borderBottom: `1px solid ${C.border}` }}><th style={{ fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, padding: "6px 8px", textAlign: "left", whiteSpace: "nowrap" }}>{t.wk}</th><th style={{ fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, padding: "6px 8px", textAlign: "left", whiteSpace: "nowrap" }}>{t.week}</th><th style={{ fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap" }}>{t.rate}</th><th style={{ fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600, padding: "6px 8px", textAlign: "right", whiteSpace: "nowrap" }}>{t.target}</th><th style={{ width: 28 }}></th></tr></thead><tbody>{[...sel.pickHistory].reverse().map((p, i) => { const tgt = getTarget(p.wk); const met = p.rate >= tgt; return (<tr key={i} style={{ borderBottom: `1px solid ${C.border}` }}><td style={{ padding: "6px 8px", fontFamily: "'JetBrains Mono', monospace", fontSize: 12, color: C.textMuted }}>{p.wk}</td><td style={{ padding: "6px 8px", fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: C.textDim }}>{p.date}</td><td style={{ padding: "6px 8px", textAlign: "right", fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: met ? C.green : C.red }}>{typeof p.rate === "number" ? p.rate.toFixed(1) : p.rate}</td><td style={{ padding: "6px 8px", textAlign: "right", fontFamily: "'JetBrains Mono', monospace", fontSize: 11, color: C.targetYellow }}>{typeof tgt === "number" ? tgt.toFixed(1) : tgt}</td><td style={{ padding: "6px 4px", textAlign: "right" }}>{isManager && <button onClick={async () => { const newHist = sel.pickHistory.filter((_, j) => j !== sel.pickHistory.length - 1 - i); await saveEmp({ ...sel, pickHistory: newHist }); }} style={{ background: "transparent", border: "none", color: C.textDim, cursor: "pointer", fontSize: 11 }}>✕</button>}</td></tr>); })}</tbody></table></div>}</div>}
               <div style={card}><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}><div><div style={{ fontWeight: 700, fontSize: 15 }}>{t.docProgress}</div><div style={{ color: C.textMuted, fontSize: 12, marginTop: 2 }}>{t.assignedDocs}</div></div><div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}><Ring percent={dp} size={50} stroke={5} color={dp === 100 ? C.green : dp >= 50 ? C.amber : C.red} /><span style={{ position: "absolute", fontSize: 11, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{dp}%</span></div></div>{ad.length === 0 && <div style={{ color: C.textDim }}>{t.noDocsAssigned}</div>}<div style={{ display: "flex", flexDirection: "column", gap: 5, maxHeight: 300, overflowY: "auto" }}>{["sop", "contract"].map(type => { const td = ad.filter(d => d.type === type); if (!td.length) return null; return (<div key={type}><div style={{ fontSize: 10, color: C.textDim, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.8, margin: "8px 0 6px" }}>{type === "sop" ? t.sopsDocs : t.contractsDocs}</div>{td.map(doc => <EmpDocItem key={doc.id} doc={doc} emp={sel} isMgr={true} />)}</div>); })}</div></div>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginTop: 18 }}>
-              <div style={card}><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><label style={lbl}>{t.managerNotes}</label>{sel.phone && sel.notes && <a href={`https://wa.me/${sel.phone.replace(/[^0-9+]/g, "").replace(/^\+/, "")}?text=${encodeURIComponent(sel.notes)}`} target="_blank" rel="noopener noreferrer" style={{ padding: "4px 10px", borderRadius: 6, border: `1px solid ${C.border}`, background: "rgba(37,211,102,0.1)", color: "#25d366", fontWeight: 600, fontSize: 11, textDecoration: "none", display: "flex", alignItems: "center", gap: 4 }}>💬 WhatsApp</a>}</div><div style={{ fontSize: 11, color: C.textDim, marginBottom: 6 }}>✓ {t.employees.toLowerCase()} can see</div><textarea value={sel.notes || ""} onChange={e => updE(sel.id, { notes: e.target.value })} placeholder={t.notesPlaceholder} rows={4} style={{ ...inp, resize: "vertical", lineHeight: 1.5 }} onBlur={() => saveEmp(sel)} /></div>
+              <div style={card}><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><label style={lbl}>{t.managerNotes}</label>{sel.phone && sel.notes && <a href={`https://wa.me/${sel.phone.replace(/[^0-9+]/g, "").replace(/^\+/, "")}?text=${encodeURIComponent(sel.notes)}`} target="_blank" rel="noopener noreferrer" style={{ padding: "4px 10px", borderRadius: 6, border: `1px solid ${C.border}`, background: "rgba(37,211,102,0.1)", color: "#25d366", fontWeight: 600, fontSize: 11, textDecoration: "none", display: "flex", alignItems: "center", gap: 4 }}>💬 WhatsApp</a>}</div><div style={{ fontSize: 11, color: C.textDim, marginBottom: 6 }}>✓ {t.employees.toLowerCase()} can see</div><textarea value={sel.notes || ""} readOnly={!isManager} onChange={e => { if (isManager) updE(sel.id, { notes: e.target.value }); }} placeholder={t.notesPlaceholder} rows={4} style={{ ...inp, resize: "vertical", lineHeight: 1.5 }} onBlur={() => { if (isManager) saveEmp(sel); }} /></div>
               {isManager && <div style={{ ...card, borderColor: "rgba(239,68,68,0.2)" }}><label style={{ ...lbl, color: C.red }}>{t.privateNotes}</label><div style={{ fontSize: 11, color: C.textDim, marginBottom: 6 }}>🔒</div><textarea value={sel.privateNotes || ""} onChange={e => updE(sel.id, { privateNotes: e.target.value })} placeholder={t.privateNotesPlaceholder} rows={4} style={{ ...inp, resize: "vertical", lineHeight: 1.5, borderColor: "rgba(239,68,68,0.15)" }} onBlur={() => saveEmp(sel)} /></div>}
             </div>
             {seasonEmpId && (() => { const se = emps.find(e => e.id === seasonEmpId); if (!se) return null; return (<Modal onClose={() => !seasonBusy && setSeasonEmpId(null)}><h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 6 }}>Restore {se.name}</h3><div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16, lineHeight: 1.5 }}>Returning for a new season? Start fresh: last season's pick rates, document sign-offs and onboarding are archived, and they redo onboarding and documents. Start date is not changed.</div><div style={{ marginBottom: 12 }}><label style={lbl}>Starting week for pick rate</label><input type="number" min="1" value={seasonWeek} onChange={e => setSeasonWeek(e.target.value)} style={inp} />{parseInt(seasonWeek) > 0 && <div style={{ fontSize: 11, color: C.targetYellow, marginTop: 4 }}>{t.target}: {getTarget(parseInt(seasonWeek))} kg/hr</div>}</div><div style={{ marginBottom: 16 }}><label style={lbl}>Contract end date (optional)</label><input type="date" value={seasonEnd} onChange={e => setSeasonEnd(e.target.value)} style={inp} /></div>{seasonErr && <div style={{ color: C.red, fontSize: 12, marginBottom: 12 }}>{seasonErr}</div>}<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button disabled={seasonBusy} onClick={startNewSeason} style={{ flex: 1, padding: "10px 14px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: seasonBusy ? "wait" : "pointer", opacity: seasonBusy ? 0.6 : 1 }}>{seasonBusy ? "Working…" : "Start New Season"}</button><button disabled={seasonBusy} onClick={restoreAsIs} style={{ flex: 1, padding: "10px 14px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.text, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Restore as-is</button></div></Modal>); })()}
