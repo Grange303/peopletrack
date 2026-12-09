@@ -9,7 +9,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 // xlsx is only needed for the export buttons; it is loaded on demand inside the
 // export functions (dynamic import) to keep it out of the initial bundle.
-import { supabase, signIn, signOut, getUser, onAuthChange } from "./supabaseClient.js";
+import { supabase, signIn, signOut, getUser, onAuthChange, isRecoveryLink, onPasswordRecovery, setNewPassword } from "./supabaseClient.js";
 
 // ── Supabase data hooks ──
 // Safe (non-sensitive) employee columns a supervisor is allowed to read. The
@@ -1256,6 +1256,9 @@ export default function App() {
 
   const [auth, setAuth] = useState(null);
   const [pin, setPin] = useState(""); const [loginUser, setLoginUser] = useState(""); const [lErr, setLErr] = useState("");
+  const [recovering, setRecovering] = useState(() => { try { return isRecoveryLink(); } catch { return false; } });
+  const [newPw, setNewPw] = useState(""); const [newPw2, setNewPw2] = useState(""); const [pwMsg, setPwMsg] = useState(""); const [pwBusy, setPwBusy] = useState(false);
+  useEffect(() => onPasswordRecovery(() => setRecovering(true)), []);
   const [mgrMode, setMgrMode] = useState(false); const [mgrEmail, setMgrEmail] = useState(""); const [mgrPw, setMgrPw] = useState(""); const [mgrBusy, setMgrBusy] = useState(false);
   const [empRecord, setEmpRecord] = useState(null); const [empSubs, setEmpSubs] = useState([]); const [empCreds, setEmpCreds] = useState(null); const [obRedo, setObRedo] = useState(null);
   const [view, setView] = useState("dashboard"); const [selId, setSelId] = useState(null);
@@ -1615,6 +1618,31 @@ export default function App() {
     );
   };
 
+  if (recovering) {
+    const savePw = async () => {
+      setPwMsg("");
+      if (newPw.length < 8) { setPwMsg("Use at least 8 characters."); return; }
+      if (newPw !== newPw2) { setPwMsg("The two passwords don't match."); return; }
+      setPwBusy(true);
+      try {
+        await setNewPassword(newPw);
+        try { window.history.replaceState(null, "", window.location.pathname); } catch {}
+        setNewPw(""); setNewPw2(""); setRecovering(false);
+      } catch (e) { setPwMsg(e?.message || "Couldn't save the password. Please try again."); }
+      setPwBusy(false);
+    };
+    const box = { width: "100%", padding: "11px 12px", borderRadius: 8, border: `1px solid ${C.border}`, background: C.surfaceAlt, color: C.text, fontSize: 14, outline: "none", boxSizing: "border-box", fontFamily: "inherit", marginBottom: 12 };
+    return (<div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center", padding: 16, fontFamily: "'DM Sans', sans-serif", color: C.text }}>
+      <div style={{ width: "100%", maxWidth: 360, background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 24 }}>
+        <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 6 }}>Set a new password</h2>
+        <p style={{ color: C.textMuted, fontSize: 13, marginBottom: 16 }}>Choose the password you'll use to sign in to PeopleTrack.</p>
+        <input type="password" autoComplete="new-password" placeholder="New password" value={newPw} onChange={e => setNewPw(e.target.value)} style={box} />
+        <input type="password" autoComplete="new-password" placeholder="Repeat new password" value={newPw2} onChange={e => setNewPw2(e.target.value)} onKeyDown={e => { if (e.key === "Enter") savePw(); }} style={box} />
+        {pwMsg && <div style={{ color: C.red, fontSize: 12, marginBottom: 10 }}>{pwMsg}</div>}
+        <button onClick={savePw} disabled={pwBusy} style={{ width: "100%", padding: "11px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 14, cursor: "pointer", opacity: pwBusy ? 0.5 : 1 }}>{pwBusy ? "Saving…" : "Save password"}</button>
+      </div>
+    </div>);
+  }
   if (!loaded) return (<div style={{ minHeight: "100vh", background: C.bg, display: "flex", flexDirection: "column", gap: 18, alignItems: "center", justifyContent: "center", color: C.textMuted, fontFamily: "'DM Sans', sans-serif" }}>
     <div>{t.loading || "Loading..."}</div>
     <button onClick={() => window.location.reload()} style={{ padding: "8px 16px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.textDim, fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Taking too long? Tap to reload</button>

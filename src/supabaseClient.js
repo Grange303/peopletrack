@@ -30,3 +30,19 @@ export function onAuthChange(cb) {
   const { data } = supabase.auth.onAuthStateChange((_e, session) => cb(session?.user || null));
   return () => data?.subscription?.unsubscribe();
 }
+
+// Password recovery: a reset email links back to the app with `type=recovery`
+// in the URL; supabase-js signs the user in and fires PASSWORD_RECOVERY.
+export function isRecoveryLink() {
+  return /type=recovery/.test(window.location.hash + window.location.search);
+}
+export function onPasswordRecovery(cb) {
+  const { data } = supabase.auth.onAuthStateChange((event) => {
+    if (event === "PASSWORD_RECOVERY") setTimeout(cb, 0);
+  });
+  return () => data?.subscription?.unsubscribe();
+}
+export async function setNewPassword(password) {
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) throw error;
+}
