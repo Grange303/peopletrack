@@ -279,7 +279,7 @@ function getReviewStatus(docCheck, reviewMonths) {
   return "ok";
 }
 
-const LANG_NAMES = { en:"English",bg:"Bulgarian",kk:"Kazakh",ky:"Kyrgyz",mk:"Macedonian",ru:"Russian",uk:"Ukrainian",sq:"Albanian",uz:"Uzbek" };
+const LANG_NAMES = { en:"English",bg:"Bulgarian",kk:"Kazakh",ky:"Kyrgyz",mk:"Macedonian",ru:"Russian",uk:"Ukrainian",lt:"Lithuanian",sq:"Albanian",uz:"Uzbek" };
 
 // Canonical employee roles. Stored lower-case in employees.role; displayed via roleLabel().
 // Legacy free-text values (older archived records) fall through to their raw value.
@@ -291,6 +291,16 @@ const ROLES = [
 ];
 function roleLabel(val) { const r = ROLES.find(r => r.value === val); return r ? r.label : val || "—"; }
 function isLegacyRole(val) { return !!val && !ROLES.some(r => r.value === val); }
+
+// Onboarding documents can be limited to some workers (e.g. chemical users,
+// packhouse, accommodation residents): body.audience other than "all" means the
+// document only applies to employees listed in body.assigned_to.
+function obDocAppliesTo(doc, empId) {
+  const b = (doc && doc.body) || {};
+  if (!b.audience || b.audience === "all") return true;
+  return Array.isArray(b.assigned_to) && b.assigned_to.includes(empId);
+}
+const OB_AUDIENCE_LABELS = { chemical_users: "Chemical users", packhouse: "Packhouse machine users", residents: "Accommodation residents" };
 
 async function translateText(text, targetLang) {
   if (targetLang === "en") return text;
@@ -809,8 +819,9 @@ const T = {
   mk:{appName:"PeopleTrack",managerView:"Менаџер",signIn:"Најава",pinPlaceholder:"ПИН",pinPrompt:"Внесете ПИН",pinError:"ПИН не е препознаен.",demoPins:"Демо ПИН",manager:"Менаџер",employees:"Вработени",employee:"Вработен",dashboard:"Табла",documents:"Документи",signOut:"Одјава",dashDesc:"Преглед на тим",avgPickRate:"Просек",avgDocCompliance:"Усогласеност",fullyCompliant:"Целосно",needsAttention:"Внимание",teamOverview:"Тим",role:"Улога",pickRate:"Норма",trend:"Тренд",docProgress:"Документи",status:"Статус",excellent:"Одличен",attention:"Внимание",inProgress:"Во тек",search:"Барај...",add:"+ Додади",addEmployee:"Додади вработен",fullName:"Целосно име",pinForSignIn:"ПИН",cancel:"Откажи",teamMembers:"членови",docManageDesc:"Управување со документи",addDocument:"+ Додади",docName:"Име",linkToDoc:"Линк",linkHint:"Google Drive, SharePoint или Dropbox",type:"Тип",sop:"СОП",contract:"Договор",sops:"Стандардни процедури",contracts:"Договори",remove:"Отстрани",removeEmployee:"Отстрани",signed:"потпишани",backToEmployees:"← Назад",pickRateHistory:"Историја",weeklyTracking:"Неделно следење",addWeek:"+ Недела",week:"Недела",rate:"Норма",target:"Цел",addPickRate:"Додади",weekEnding:"Крај на неделата",weekNumber:"Број (1–26+)",pickRate0100:"Норма (кг/ч)",sopsDocs:"СОП",contractsDocs:"Договори",managerNotes:"Споделени белешки",privateNotes:"Приватни белешки",notesPlaceholder:"За вработениот...",privateNotesPlaceholder:"Само вие...",welcome:"Добредојдовте",latestPickRate:"Последна норма",pickRateTrend:"Тренд",yourDocStatus:"Статус на документи",reviewSign:"Потпиши",viewDoc:"Погледни",viewSig:"Потпис",signBelow:"Потпишете се",clear:"Исчисти",confirmSign:"Потврди",signHere:"Потпис тука",signature:"Потпис",close:"Затвори",needData:"2 недели.",language:"Јазик",reviewed:"Прегледан",startDate:"Датум",aboveTarget:"Над целта",belowTarget:"Под целта",targetLine:"Цел",wk:"Нд",assignDocs:"Додели",assignedDocs:"Доделени",allEmployees:"Сите",noDocsAssigned:"Нема",notesFromManager:"Белешки",exportExcel:"Извоз",confirmReview:"Го прочитав и разбрав",markReviewed:"Означи",reviewedAt:"Прегледан",typeName:"Внесете име",downloadCert:"Преземи сертификат",contractText:"Текст на договор",contractTextHint:"Мора да скролираат до крај",scrollToBottom:"Скролирајте до крај за да продолжите",readConfirm:"Потврдувам дека прочитав, разбрав и се согласувам",declaration:"Потврдувам дека прочитав, разбрав и се согласувам со условите.",translationDisclaimer:"Ова е превод. Англиската верзија е официјална.",translating:"Се преведува...",scrollReminder:"↓ Скролирајте надолу",loading:"Се вчитува..."},
   ru:{appName:"PeopleTrack",managerView:"Менеджер",signIn:"Войти",pinPlaceholder:"ПИН",pinPrompt:"Введите ПИН",pinError:"ПИН не распознан.",demoPins:"Демо ПИН",manager:"Менеджер",employees:"Сотрудники",employee:"Сотрудник",dashboard:"Панель",documents:"Документы",signOut:"Выход",dashDesc:"Обзор команды",avgPickRate:"Ср. норма",avgDocCompliance:"Соответствие",fullyCompliant:"Полное",needsAttention:"Внимание",teamOverview:"Команда",role:"Роль",pickRate:"Норма",trend:"Тенденция",docProgress:"Документы",status:"Статус",excellent:"Отлично",attention:"Внимание",inProgress:"В процессе",search:"Поиск...",add:"+ Добавить",addEmployee:"Добавить",fullName:"Полное имя",pinForSignIn:"ПИН",cancel:"Отмена",teamMembers:"членов",docManageDesc:"Управление документами",addDocument:"+ Добавить",docName:"Название",linkToDoc:"Ссылка",linkHint:"Google Drive, SharePoint или Dropbox",type:"Тип",sop:"СОП",contract:"Договор",sops:"Стандартные процедуры",contracts:"Договоры",remove:"Удалить",removeEmployee:"Удалить",signed:"подписано",backToEmployees:"← Назад",pickRateHistory:"История",weeklyTracking:"Еженедельный учёт",addWeek:"+ Неделю",week:"Неделя",rate:"Норма",target:"Цель",addPickRate:"Добавить",weekEnding:"Край на седмицата",weekNumber:"Номер (1–26+)",pickRate0100:"Норма (кг/ч)",sopsDocs:"СОП",contractsDocs:"Договоры",managerNotes:"Общие заметки",privateNotes:"Приватные",notesPlaceholder:"Для сотрудника...",privateNotesPlaceholder:"Только вы...",welcome:"Добро пожаловать",latestPickRate:"Последняя норма",pickRateTrend:"Тенденция",yourDocStatus:"Статус документов",reviewSign:"Подписать",viewDoc:"Открыть",viewSig:"Подпись",signBelow:"Распишитесь",clear:"Очистить",confirmSign:"Подтвердить",signHere:"Подпись",signature:"Подпись",close:"Закрыть",needData:"Минимум 2 недели.",language:"Язык",reviewed:"Просмотрен",startDate:"Дата начала",aboveTarget:"Выше цели",belowTarget:"Ниже цели",targetLine:"Цель",wk:"Нд",assignDocs:"Назначить",assignedDocs:"Назначенные",allEmployees:"Все",noDocsAssigned:"Нет",notesFromManager:"Заметки менеджера",exportExcel:"Экспорт",confirmReview:"Я прочитал и понял",markReviewed:"Отметить",reviewedAt:"Просмотрен",typeName:"Введите имя",downloadCert:"Скачать сертификат",contractText:"Текст договора",contractTextHint:"Должны прокрутить до конца",scrollToBottom:"Прокрутите до конца чтобы продолжить",readConfirm:"Я подтверждаю, что прочитал, понял и согласен",declaration:"Я подтверждаю, что прочитал, понял и согласен с условиями этого документа.",translationDisclaimer:"Это перевод. Английская версия является официальной.",translating:"Перевод...",scrollReminder:"↓ Прокрутите вниз",loading:"Загрузка..."},
   uk:{appName:"PeopleTrack",managerView:"Менеджер",signIn:"Увійти",pinPlaceholder:"ПІН",pinPrompt:"Введіть ПІН",pinError:"ПІН не розпізнано.",demoPins:"Демо ПІН",manager:"Менеджер",employees:"Співробітники",employee:"Співробітник",dashboard:"Панель",documents:"Документи",signOut:"Вихід",dashDesc:"Огляд команди",avgPickRate:"Сер. норма",avgDocCompliance:"Відповідність",fullyCompliant:"Повна",needsAttention:"Увага",teamOverview:"Команда",role:"Роль",pickRate:"Норма",trend:"Тенденція",docProgress:"Документи",status:"Статус",excellent:"Відмінно",attention:"Увага",inProgress:"В процесі",search:"Пошук...",add:"+ Додати",addEmployee:"Додати",fullName:"Повне ім'я",pinForSignIn:"ПІН",cancel:"Скасувати",teamMembers:"членів",docManageDesc:"Керування документами",addDocument:"+ Додати",docName:"Назва",linkToDoc:"Посилання",linkHint:"Google Drive, SharePoint або Dropbox",type:"Тип",sop:"СОП",contract:"Договір",sops:"Стандартні процедури",contracts:"Договори",remove:"Видалити",removeEmployee:"Видалити",signed:"підписано",backToEmployees:"← Назад",pickRateHistory:"Історія",weeklyTracking:"Щотижневий облік",addWeek:"+ Тиждень",week:"Тиждень",rate:"Норма",target:"Ціль",addPickRate:"Додати",weekEnding:"Кінець тижня",weekNumber:"Номер (1–26+)",pickRate0100:"Норма (кг/ч)",sopsDocs:"СОП",contractsDocs:"Договори",managerNotes:"Спільні нотатки",privateNotes:"Приватні",notesPlaceholder:"Для співробітника...",privateNotesPlaceholder:"Тільки ви...",welcome:"Ласкаво просимо",latestPickRate:"Остання норма",pickRateTrend:"Тенденція",yourDocStatus:"Статус документів",reviewSign:"Підписати",viewDoc:"Відкрити",viewSig:"Підпис",signBelow:"Підпишіться",clear:"Очистити",confirmSign:"Підтвердити",signHere:"Підпис",signature:"Підпис",close:"Закрити",needData:"2 тижні.",language:"Мова",reviewed:"Переглянуто",startDate:"Дата",aboveTarget:"Вище цілі",belowTarget:"Нижче цілі",targetLine:"Ціль",wk:"Тж",assignDocs:"Призначити",assignedDocs:"Призначені",allEmployees:"Всі",noDocsAssigned:"Немає",notesFromManager:"Нотатки менеджера",exportExcel:"Експорт",confirmReview:"Я прочитав і зрозумів",markReviewed:"Позначити",reviewedAt:"Переглянуто",typeName:"Введіть ім'я",downloadCert:"Завантажити сертифікат",contractText:"Текст договору",contractTextHint:"Повинні прокрутити до кінця",scrollToBottom:"Прокрутіть до кінця щоб продовжити",readConfirm:"Я підтверджую, що прочитав, зрозумів і погоджуюсь",declaration:"Я підтверджую, що прочитав, зрозумів і погоджуюсь з умовами цього документа.",translationDisclaimer:"Це переклад. Англійська версія є офіційною.",translating:"Перекладається...",scrollReminder:"↓ Прокрутіть вниз",loading:"Завантаження..."},
+  lt:{appName:"PeopleTrack",managerView:"Vadovo rodinys",signIn:"Prisijungti",pinPlaceholder:"PIN",pinPrompt:"Įveskite PIN kodą, kad prisijungtumėte",pinError:"PIN kodas neatpažintas.",demoPins:"Demonstraciniai PIN",manager:"Vadovas",employees:"Darbuotojai",employee:"Darbuotojas",dashboard:"Suvestinė",documents:"Dokumentai",signOut:"Atsijungti",dashDesc:"Komandos rezultatų ir dokumentų atitikties apžvalga",avgPickRate:"Vid. skynimo greitis",avgDocCompliance:"Vid. dokumentų atitiktis",fullyCompliant:"Visiškai atitinka",needsAttention:"Reikia dėmesio",teamOverview:"Komandos apžvalga",role:"Pareigos",pickRate:"Skynimo greitis",trend:"Tendencija",docProgress:"Dokumentų pažanga",status:"Būsena",excellent:"Puikiai",attention:"Dėmesio",inProgress:"Vykdoma",search:"Ieškoti...",add:"+ Pridėti",addEmployee:"Pridėti darbuotoją",fullName:"Vardas ir pavardė",pinForSignIn:"PIN (prisijungimui)",cancel:"Atšaukti",teamMembers:"komandos nariai",docManageDesc:"Tvarkyti SOP ir sutartis",addDocument:"+ Pridėti dokumentą",docName:"Dokumento pavadinimas",linkToDoc:"Nuoroda į dokumentą (neprivaloma)",linkHint:"Google Drive, SharePoint arba Dropbox nuoroda",type:"Tipas",sop:"SOP",contract:"Sutartis",sops:"Standartinės veiklos procedūros",contracts:"Sutartys",remove:"Pašalinti",removeEmployee:"Pašalinti darbuotoją",signed:"pasirašyta",backToEmployees:"← Atgal",pickRateHistory:"Skynimo greičio istorija",weeklyTracking:"Savaitinis stebėjimas su tikslais",addWeek:"+ Pridėti savaitę",week:"Savaitė",rate:"Greitis",target:"Tikslas",addPickRate:"Pridėti skynimo greitį",weekEnding:"Savaitės pabaiga",weekNumber:"Savaitės numeris (1–26+)",pickRate0100:"Skynimo greitis (kg/val.)",sopsDocs:"SOP",contractsDocs:"Sutartys",managerNotes:"Bendros pastabos",privateNotes:"Privačios pastabos",notesPlaceholder:"Matoma darbuotojui...",privateNotesPlaceholder:"Matote tik jūs...",welcome:"Sveiki",latestPickRate:"Naujausias skynimo greitis",pickRateTrend:"Skynimo greičio tendencija",yourDocStatus:"Jūsų dokumentų peržiūros būsena",reviewSign:"Pasirašyti sutartį",viewDoc:"Peržiūrėti dok.",viewSig:"Peržiūrėti parašą",signBelow:"Nupieškite savo parašą žemiau",clear:"Išvalyti",confirmSign:"Patvirtinti ir pasirašyti",signHere:"Pasirašykite čia",signature:"Parašas",close:"Uždaryti",needData:"Reikia bent 2 savaičių duomenų.",language:"Kalba",reviewed:"Peržiūrėta",startDate:"Pradžios data",aboveTarget:"Virš tikslo",belowTarget:"Žemiau tikslo",targetLine:"Tikslas",wk:"Sav.",assignDocs:"Priskirti",assignedDocs:"Priskirti dokumentai",allEmployees:"Visi darbuotojai",noDocsAssigned:"Dokumentų nepriskirta",notesFromManager:"Jūsų vadovo pastabos",exportExcel:"Eksportuoti ataskaitą",confirmReview:"Peržiūrėjau ir supratau šį dokumentą",markReviewed:"Pažymėti kaip peržiūrėtą",reviewedAt:"Peržiūrėta",typeName:"Įrašykite savo vardą ir pavardę",downloadCert:"Atsisiųsti pažymėjimą",contractText:"Sutarties tekstas",contractTextHint:"Prieš pasirašydami darbuotojai turi perskaityti visą tekstą",scrollToBottom:"Slinkite į apačią, kad tęstumėte",readConfirm:"Patvirtinu, kad perskaičiau, supratau ir sutinku su sąlygomis",declaration:"Patvirtinu, kad perskaičiau, supratau ir sutinku su šio dokumento sąlygomis. Peržiūrėjau visą sutarties tekstą. Suprantu, kad įrašydamas (-a) savo vardą ir pasirašydamas (-a) patvirtinu savo sutikimą.",translationDisclaimer:"Tai vertimas, skirtas jūsų supratimui. Galioja dokumento versija anglų kalba.",translating:"Verčiama...",scrollReminder:"↓ Slinkite žemyn, kad perskaitytumėte visą dokumentą",loading:"Įkeliama..."},
 };
-const LL = { en:"English",bg:"Български",kk:"Қазақша",ky:"Кыргызча",mk:"Македонски",ru:"Русский",uk:"Українська",sq:"Shqip",uz:"Oʻzbek" };
+const LL = { en:"English",bg:"Български",kk:"Қазақша",ky:"Кыргызча",mk:"Македонски",ru:"Русский",uk:"Українська",lt:"Lietuvių",sq:"Shqip",uz:"Oʻzbek" };
 
 const C = { bg:"#0c0e14",surface:"#14171f",surfaceAlt:"#1a1e2a",border:"#252a38",text:"#e4e7f0",textMuted:"#7d829a",textDim:"#4a4f65",accent:"#3b82f6",accentSoft:"rgba(59,130,246,0.1)",green:"#22c55e",greenSoft:"rgba(34,197,94,0.1)",amber:"#eab308",amberSoft:"rgba(234,179,8,0.1)",red:"#ef4444",redSoft:"rgba(239,68,68,0.1)",purple:"#8b5cf6",targetYellow:"#fbbf24" };
 
@@ -1096,14 +1107,14 @@ function OnboardingDocView({ doc, existing, empName, onSubmit, onCancel, t, defa
       {transError && <div style={{ padding: "8px 12px", borderRadius: 8, background: C.redSoft, border: "1px solid rgba(239,68,68,0.3)", color: C.red, fontSize: 12, marginBottom: 10 }}>❌ Translation failed: {transError}</div>}
       {translating && <div style={{ padding: 20, textAlign: "center", color: C.textMuted, fontSize: 13 }}>{t.translating}</div>}
       {!translating && <>
-      {displayBody.intro && <p style={{ color: C.textMuted, fontSize: 13, lineHeight: 1.6, marginBottom: 20 }}>{displayBody.intro}</p>}
+      {displayBody.intro && <p style={{ color: C.textMuted, fontSize: 13, lineHeight: 1.6, marginBottom: 20, whiteSpace: "pre-line" }}>{displayBody.intro}</p>}
 
       {doc.kind === "acknowledge" && (
         <div>
           {(displayBody.sections || []).map((sec, i) => (
             <div key={i} style={{ marginBottom: 16, padding: "14px 16px", background: C.surfaceAlt, borderRadius: 10, border: `1px solid ${C.border}` }}>
               <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6, color: C.text }}>{sec.title}</div>
-              <div style={{ fontSize: 13, color: C.textMuted, lineHeight: 1.6 }}>{sec.content}</div>
+              <div style={{ fontSize: 13, color: C.textMuted, lineHeight: 1.6, whiteSpace: "pre-line" }}>{sec.content}</div>
             </div>
           ))}
           <label onClick={() => setAnswers({ ...answers, acknowledged: !answers.acknowledged })} style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", padding: "12px 14px", borderRadius: 10, background: answers.acknowledged ? C.greenSoft : C.surfaceAlt, border: `1px solid ${answers.acknowledged ? "rgba(34,197,94,0.25)" : C.border}`, marginTop: 12 }}>
@@ -1359,6 +1370,7 @@ export default function App() {
   };
   const isManager = auth?.role === "manager";
   const isSupervisor = auth?.role === "supervisor";
+  const [signoffBusy, setSignoffBusy] = useState(null);
   const isAdmin = isManager || isSupervisor;
 
   const updE = useCallback((id, updates) => {
@@ -1535,11 +1547,13 @@ export default function App() {
   const removeAudit = async (id) => { await deleteAudit(id); if (selAuditId === id) { setSelAuditId(null); setView("audits"); } };
 
   const getEmpObProgress = (empId) => {
-    if (!obDocs.length) return { total: 0, done: 0, pct: 0, hasFlagged: false };
-    const empSubs = obSubs.filter(s => s.employee_id === empId);
+    const myDocs = obDocs.filter(d => obDocAppliesTo(d, empId));
+    if (!myDocs.length) return { total: 0, done: 0, pct: 0, hasFlagged: false };
+    const myIds = new Set(myDocs.map(d => d.id));
+    const empSubs = obSubs.filter(s => s.employee_id === empId && myIds.has(s.document_id));
     const approved = empSubs.filter(s => s.status === "approved").length;
     const flagged = empSubs.some(s => s.status === "flagged");
-    return { total: obDocs.length, done: approved, pct: Math.round((approved / obDocs.length) * 100), hasFlagged: flagged };
+    return { total: myDocs.length, done: approved, pct: Math.round((approved / myDocs.length) * 100), hasFlagged: flagged };
   };
 
   const openEditEmp = (emp) => {
@@ -1715,7 +1729,7 @@ export default function App() {
           </div>
 
           {/* Employee Onboarding Section */}
-          {obDocs.length > 0 && (
+          {obDocs.some(d => obDocAppliesTo(d, empSelfView.id)) && (
             <div style={{ ...card, marginTop: 18 }}>
               <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Onboarding Documents</div>
               <div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16 }}>Complete all onboarding documents below</div>
@@ -1758,7 +1772,7 @@ export default function App() {
                 return <OnboardingDocView doc={doc} existing={existing} empName={empSelfView.name} t={t} defaultLang={lang} onSubmit={(ans, sig) => submitOnboardingDoc(empSelfView.id, doc.id, ans, sig)} onCancel={() => { setObOpenDocId(null); setObRedo(null); }} />;
               })() : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {obDocs.map(doc => {
+                  {obDocs.filter(d => obDocAppliesTo(d, empSelfView.id)).map(doc => {
                     const sub = empSubs.find(s => s.employee_id === empSelfView.id && s.document_id === doc.id);
                     const st = sub?.status;
                     const icon = st === "approved" ? "✅" : st === "flagged" ? "⚠️" : st === "submitted" ? "📨" : st === "rejected" ? "❌" : "📋";
@@ -1947,6 +1961,66 @@ export default function App() {
             );
           })()}
 
+          {/* Supervisor sign-off queue: practical training checklists (supervisors and managers) */}
+          {!obReviewId && isSupervisor && (() => {
+            const pending = obSubs.filter(s => (s.status === "submitted" || s.status === "flagged") && obDocs.find(d => d.id === s.document_id)?.kind === "checklist");
+            return (
+              <div style={{ ...card, marginBottom: 20, borderLeft: `3px solid ${C.amber}` }}>
+                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>✍️ Practical sign-offs to approve ({pending.length})</div>
+                <div style={{ color: C.textMuted, fontSize: 12, marginBottom: 12 }}>Only approve once you have shown the worker each item on site and watched them do it safely.</div>
+                {pending.length === 0 && <div style={{ color: C.textDim, fontSize: 13 }}>Nothing waiting for sign-off.</div>}
+                {pending.map(sub => {
+                  const doc = obDocs.find(d => d.id === sub.document_id);
+                  const emp = emps.find(e => e.id === sub.employee_id);
+                  return (
+                    <div key={sub.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "10px 14px", borderRadius: 8, background: C.surfaceAlt, marginBottom: 6, flexWrap: "wrap" }}>
+                      <div><div style={{ fontWeight: 600, fontSize: 13 }}>{emp?.name || "Unknown"}</div><div style={{ fontSize: 11, color: C.textMuted }}>{doc?.title}</div>
+                        <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12, color: C.textMuted }}>{(doc?.body?.items || []).map(it => <li key={it.id}>{it.text}</li>)}</ul></div>
+                      <button disabled={signoffBusy === sub.id} onClick={async () => {
+                        if (!window.confirm(`Confirm you have shown ${emp?.name || "this worker"} every item listed and watched them do it safely.`)) return;
+                        setSignoffBusy(sub.id);
+                        try { const { error } = await supabase.rpc("app_signoff_onboarding", { p_employee_id: sub.employee_id, p_document_id: sub.document_id, p_notes: "" }); if (error) throw error; await refreshObSubs(); }
+                        catch (e) { console.error("Sign-off failed", e); alert("Sign-off failed. Please try again."); }
+                        finally { setSignoffBusy(null); }
+                      }} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: C.green, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{signoffBusy === sub.id ? "Saving..." : "Approve sign-off"}</button>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          {/* Assign limited training topics to the workers they apply to (managers only) */}
+          {!obReviewId && isManager && (() => {
+            const groups = [...new Set(obDocs.map(d => d.body?.audience).filter(a => a && a !== "all"))];
+            if (!groups.length) return null;
+            return (
+              <div style={{ ...card, marginBottom: 20 }}>
+                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Training for some workers only</div>
+                <div style={{ color: C.textMuted, fontSize: 12, marginBottom: 12 }}>Choose which workers get each of these topics. Everyone else will not see them.</div>
+                {groups.map(g => {
+                  const gDocs = obDocs.filter(d => d.body?.audience === g);
+                  const assigned = new Set(gDocs[0]?.body?.assigned_to || []);
+                  return (
+                    <div key={g} style={{ marginBottom: 12 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>{OB_AUDIENCE_LABELS[g] || g} <span style={{ color: C.textMuted, fontWeight: 400 }}>({assigned.size} assigned)</span></div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                        {activeEmps.map(emp => {
+                          const on = assigned.has(emp.id);
+                          return <button key={emp.id} onClick={async () => {
+                            const next = on ? [...assigned].filter(x => x !== emp.id) : [...assigned, emp.id];
+                            for (const d of gDocs) { await supabase.from("onboarding_documents").update({ body: { ...d.body, assigned_to: next } }).eq("id", d.id); }
+                            await refreshObDocs();
+                          }} style={{ padding: "5px 10px", borderRadius: 99, fontSize: 12, cursor: "pointer", border: `1px solid ${on ? C.green : C.border}`, background: on ? C.greenSoft : "transparent", color: on ? C.green : C.textMuted }}>{on ? "✓ " : ""}{emp.name}</button>;
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
           {/* Employee onboarding progress */}
           {!obReviewId && (
             <div style={{ ...card, padding: 0, overflow: "hidden" }}>
@@ -1964,6 +2038,7 @@ export default function App() {
                       <tr key={emp.id} style={{ borderBottom: `1px solid ${C.border}` }}>
                         <td style={{ padding: "10px 14px", fontWeight: 600, fontSize: 13 }}>{emp.name}<div style={{ fontSize: 11, color: C.textMuted }}>{roleLabel(emp.role)}</div></td>
                         {obDocs.map(d => {
+                          if (!obDocAppliesTo(d, emp.id)) return <td key={d.id} style={{ textAlign: "center", padding: "6px", fontSize: 12, color: C.textDim, verticalAlign: "middle" }} title="Not assigned to this employee">—</td>;
                           const sub = obSubs.find(s => s.employee_id === emp.id && s.document_id === d.id);
                           const st = sub?.status;
                           const icon = st === "approved" ? "✅" : st === "flagged" ? "⚠️" : st === "submitted" ? "📨" : st === "rejected" ? "❌" : "⬜";
