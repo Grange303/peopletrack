@@ -1258,72 +1258,92 @@ function ManagerReviewDetail({ sub, doc, empName, onApprove, onReject, onBack, t
 
 
 // ── Staff "My hours & pay" (finalised/locked pay runs only; see pt_emp_pay / pt_my_pay) ──
-function fmtPayDate(d) { try { return new Date(d + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; } }
+// Card wording per language. Placeholders: {d} date, {n} minutes, {w}/{p} hours.
+// Missing keys fall back to English.
+const PAY_T = {
+  en: { title: "My hours & pay", tab: "My pay", week: "Week ending {d}", fortnight: "Fortnight ending {d}", worked: "Hours worked", paid: "Hours paid", gross: "Gross pay", earlier: "Earlier weeks", showDaily: "Show daily breakdown ▾", hideDaily: "Hide daily breakdown ▴", showDays: "Show days ▾", hideDays: "Hide days ▴", brk: "break {n} min", drive: "+{n} min driving", total: "Total hours worked", h: "h", wp: "{w} h worked · {p} h paid", none: "No finalised weeks yet. Your hours and pay appear here once each week is finalised.", noClock: "No clock-in records for this period.", note: "Gross pay is before tax and other deductions. Your payslip shows your take-home pay.", months: "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", days: "Sun Mon Tue Wed Thu Fri Sat" },
+  bg: { title: "Моите часове и заплащане", tab: "Моето заплащане", week: "Седмица, приключваща на {d}", fortnight: "Две седмици, приключващи на {d}", worked: "Отработени часове", paid: "Платени часове", gross: "Брутно заплащане", earlier: "Предишни седмици", showDaily: "Покажи по дни ▾", hideDaily: "Скрий по дни ▴", showDays: "Покажи дните ▾", hideDays: "Скрий дните ▴", brk: "почивка {n} мин", drive: "+{n} мин шофиране", total: "Общо отработени часове", h: "ч", wp: "{w} ч отработени · {p} ч платени", none: "Все още няма приключени седмици. Часовете и заплащането ви ще се появят тук, след като всяка седмица бъде приключена.", noClock: "Няма записи за идване и тръгване за този период.", note: "Брутното заплащане е преди данъци и други удръжки. Във фиша за заплата е сумата, която получавате на ръка.", months: "яну фев мар апр май юни юли авг сеп окт ное дек", days: "нд пн вт ср чт пт сб" },
+  kk: { title: "Менің сағаттарым мен төлемім", tab: "Менің төлемім", week: "{d} аяқталатын апта", fortnight: "{d} аяқталатын екі апта", worked: "Жұмыс істеген сағат", paid: "Төленген сағат", gross: "Жалпы төлем (брутто)", earlier: "Алдыңғы апталар", showDaily: "Күндер бойынша көрсету ▾", hideDaily: "Күндер бойынша жасыру ▴", showDays: "Күндерді көрсету ▾", hideDays: "Күндерді жасыру ▴", brk: "үзіліс {n} мин", drive: "+{n} мин көлік жүргізу", total: "Барлығы жұмыс істеген сағат", h: "сағ", wp: "{w} сағ жұмыс · {p} сағ төленді", none: "Әзірге аяқталған апталар жоқ. Әр апта аяқталғаннан кейін сағаттарыңыз бен төлеміңіз осында көрсетіледі.", noClock: "Бұл кезеңде келу-кету белгілері жоқ.", note: "Жалпы төлем салықтар мен басқа ұстап қалулар шегерілгенге дейін көрсетілген. Қолға алатын соманы есеп парағынан қараңыз.", months: "қаң ақп нау сәу мам мау шіл там қыр қаз қар жел", days: "жс дс сс ср бс жм сб" },
+  ky: { title: "Менин сааттарым жана төлөмүм", tab: "Менин төлөмүм", week: "{d} аяктаган жума", fortnight: "{d} аяктаган эки жума", worked: "Иштеген саат", paid: "Төлөнгөн саат", gross: "Жалпы төлөм (брутто)", earlier: "Мурунку жумалар", showDaily: "Күндөр боюнча көрсөтүү ▾", hideDaily: "Күндөр боюнча жашыруу ▴", showDays: "Күндөрдү көрсөтүү ▾", hideDays: "Күндөрдү жашыруу ▴", brk: "тыныгуу {n} мүн", drive: "+{n} мүн айдоо", total: "Бардыгы иштеген саат", h: "саат", wp: "{w} саат иштеди · {p} саат төлөндү", none: "Азырынча жабылган жумалар жок. Ар бир жума жабылгандан кийин сааттарыңыз жана төлөмүңүз ушул жерде көрүнөт.", noClock: "Бул мезгилде келүү-кетүү белгилери жок.", note: "Жалпы төлөм салыктар жана башка кармоолор алынганга чейинки сумма. Колго ала турган сумманы эсеп баракчаңыздан караңыз.", months: "янв фев мар апр май июн июл авг сен окт ноя дек", days: "жек дүй шей шар бей жума ишм" },
+  mk: { title: "Мои часови и плата", tab: "Мојата плата", week: "Недела што завршува на {d}", fortnight: "Две недели што завршуваат на {d}", worked: "Одработени часови", paid: "Платени часови", gross: "Бруто плата", earlier: "Претходни недели", showDaily: "Прикажи по денови ▾", hideDaily: "Скриј по денови ▴", showDays: "Прикажи денови ▾", hideDays: "Скриј денови ▴", brk: "пауза {n} мин", drive: "+{n} мин возење", total: "Вкупно одработени часови", h: "ч", wp: "{w} ч одработени · {p} ч платени", none: "Сè уште нема завршени недели. Вашите часови и плата ќе се појават тука откако секоја недела ќе биде завршена.", noClock: "Нема евиденција на доаѓање и заминување за овој период.", note: "Бруто платата е пред данок и други одбивања. На платниот лист е сумата што ја добивате на рака.", months: "јан фев мар апр мај јун јул авг сеп окт ное дек", days: "нед пон вто сре чет пет саб" },
+  ru: { title: "Мои часы и оплата", tab: "Моя оплата", week: "Неделя, заканчивающаяся {d}", fortnight: "Две недели, заканчивающиеся {d}", worked: "Отработано часов", paid: "Оплачено часов", gross: "Оплата брутто", earlier: "Предыдущие недели", showDaily: "Показать по дням ▾", hideDaily: "Скрыть по дням ▴", showDays: "Показать дни ▾", hideDays: "Скрыть дни ▴", brk: "перерыв {n} мин", drive: "+{n} мин вождения", total: "Всего отработано часов", h: "ч", wp: "{w} ч отработано · {p} ч оплачено", none: "Пока нет закрытых недель. Ваши часы и оплата появятся здесь после закрытия каждой недели.", noClock: "Нет отметок прихода и ухода за этот период.", note: "Оплата брутто указана до вычета налогов и других удержаний. Сумму на руки смотрите в расчётном листе.", months: "янв фев мар апр мая июн июл авг сен окт ноя дек", days: "вс пн вт ср чт пт сб" },
+  uk: { title: "Мої години та оплата", tab: "Моя оплата", week: "Тиждень, що закінчується {d}", fortnight: "Два тижні, що закінчуються {d}", worked: "Відпрацьовано годин", paid: "Оплачено годин", gross: "Оплата брутто", earlier: "Попередні тижні", showDaily: "Показати по днях ▾", hideDaily: "Сховати по днях ▴", showDays: "Показати дні ▾", hideDays: "Сховати дні ▴", brk: "перерва {n} хв", drive: "+{n} хв водіння", total: "Усього відпрацьовано годин", h: "год", wp: "{w} год відпрацьовано · {p} год оплачено", none: "Закритих тижнів ще немає. Ваші години та оплата з’являться тут після закриття кожного тижня.", noClock: "Немає відміток приходу та виходу за цей період.", note: "Оплата брутто вказана до сплати податків та інших утримань. Суму до виплати дивіться у розрахунковому листі.", months: "січ лют бер кві тра чер лип сер вер жов лис гру", days: "нд пн вт ср чт пт сб" },
+  lt: { title: "Mano valandos ir užmokestis", tab: "Mano užmokestis", week: "Savaitė, pasibaigusi {d}", fortnight: "Dvi savaitės, pasibaigusios {d}", worked: "Dirbta valandų", paid: "Apmokėta valandų", gross: "Bruto užmokestis", earlier: "Ankstesnės savaitės", showDaily: "Rodyti pagal dienas ▾", hideDaily: "Slėpti pagal dienas ▴", showDays: "Rodyti dienas ▾", hideDays: "Slėpti dienas ▴", brk: "pertrauka {n} min.", drive: "+{n} min. vairavimo", total: "Iš viso dirbta valandų", h: "val.", wp: "{w} val. dirbta · {p} val. apmokėta", none: "Užbaigtų savaičių dar nėra. Jūsų valandos ir užmokestis atsiras čia, kai kiekviena savaitė bus užbaigta.", noClock: "Šiam laikotarpiui nėra atvykimo ir išvykimo įrašų.", note: "Bruto užmokestis nurodytas prieš mokesčius ir kitus atskaitymus. Į rankas gaunamą sumą rasite algalapyje.", months: "saus vas kov bal geg birž liep rugp rugs spal lapkr gruod", days: "sk pr an tr kt pn št" },
+  sq: { title: "Orët dhe pagesa ime", tab: "Pagesa ime", week: "Java që përfundon më {d}", fortnight: "Dy javët që përfundojnë më {d}", worked: "Orë të punuara", paid: "Orë të paguara", gross: "Paga bruto", earlier: "Javët e mëparshme", showDaily: "Shfaq sipas ditëve ▾", hideDaily: "Fshih sipas ditëve ▴", showDays: "Shfaq ditët ▾", hideDays: "Fshih ditët ▴", brk: "pushim {n} min", drive: "+{n} min drejtim mjeti", total: "Gjithsej orë të punuara", h: "orë", wp: "{w} orë të punuara · {p} orë të paguara", none: "Ende nuk ka javë të përfunduara. Orët dhe pagesa juaj do të shfaqen këtu pasi të përfundojë çdo javë.", noClock: "Nuk ka regjistrime hyrjeje dhe daljeje për këtë periudhë.", note: "Paga bruto është para taksave dhe zbritjeve të tjera. Fletëpagesa juaj tregon shumën që merrni në dorë.", months: "jan shk mar pri maj qer korr gush sht tet nën dhj", days: "Die Hën Mar Mër Enj Pre Sht" },
+  uz: { title: "Mening soatlarim va ish haqim", tab: "Mening ish haqim", week: "{d} kuni tugagan hafta", fortnight: "{d} kuni tugagan ikki hafta", worked: "Ishlangan soatlar", paid: "To‘langan soatlar", gross: "Yalpi ish haqi", earlier: "Oldingi haftalar", showDaily: "Kunlar bo‘yicha ko‘rsatish ▾", hideDaily: "Kunlar bo‘yicha yashirish ▴", showDays: "Kunlarni ko‘rsatish ▾", hideDays: "Kunlarni yashirish ▴", brk: "tanaffus {n} daq", drive: "+{n} daq haydash", total: "Jami ishlangan soatlar", h: "soat", wp: "{w} soat ishlandi · {p} soat to‘landi", none: "Hozircha yakunlangan haftalar yo‘q. Har bir hafta yakunlangach, soatlaringiz va ish haqingiz shu yerda ko‘rinadi.", noClock: "Bu davr uchun kelish-ketish qaydlari yo‘q.", note: "Yalpi ish haqi soliqlar va boshqa ushlanmalardan oldingi summa. Qo‘lingizga tegadigan summa hisob-kitob varaqangizda ko‘rsatilgan.", months: "yan fev mar apr may iyn iyl avg sen okt noy dek", days: "Ya Du Se Ch Pa Ju Sh" },
+};
+function payT(lang) { const L = PAY_T[lang] || {}; return (k, vars) => { let s = L[k] != null ? L[k] : PAY_T.en[k]; if (vars) Object.keys(vars).forEach(v => { s = s.split("{" + v + "}").join(String(vars[v])); }); return s; }; }
+// Dates are formatted from our own month/day names rather than the phone's locale
+// data, which is incomplete for some of these languages on some devices.
+function ymd(d) { const [y, m, dd] = String(d).split("-").map(Number); return { y, m, dd, wd: new Date(Date.UTC(y, m - 1, dd)).getUTCDay() }; }
+function fmtPayDate(d, lang) { try { const tr = payT(lang); const p = ymd(d); return `${p.dd} ${tr("months").split(" ")[p.m - 1]} ${p.y}`; } catch { return d; } }
 function fmtHours(h) { const n = Number(h); return isFinite(n) ? (Math.round(n * 100) / 100).toString() : "—"; }
 function fmtGross(g) { const n = Number(g); return isFinite(n) ? "£" + n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"; }
 const LDN = "Europe/London";
 function fmtClock(ts) { try { return new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: LDN }); } catch { return "—"; } }
-function fmtDay(d) { try { return new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }); } catch { return d; } }
+function fmtDay(d, lang) { try { const tr = payT(lang); const p = ymd(d); return `${tr("days").split(" ")[p.wd]} ${p.dd} ${tr("months").split(" ")[p.m - 1]}`; } catch { return d; } }
 function shiftsFor(shifts, r) { return (shifts || []).filter(s => s.work_date >= r.week_start && s.work_date <= r.week_end).sort((a, b) => String(a.in_time).localeCompare(String(b.in_time))); }
 // Day-by-day hours for one pay period. paid_hours per shift = clocked - break + driving,
 // and sums exactly to the period's "hours worked" (same source the harvest app pays from).
-function ShiftBreakdown({ shifts, total }) {
-  if (!shifts.length) return <div style={{ fontSize: 12, color: C.textMuted, padding: "8px 0" }}>No clock-in records for this period.</div>;
+function ShiftBreakdown({ shifts, total, lang }) {
+  const tr = payT(lang);
+  if (!shifts.length) return <div style={{ fontSize: 12, color: C.textMuted, padding: "8px 0" }}>{tr("noClock")}</div>;
   return (
     <div style={{ background: C.surfaceAlt, borderRadius: 10, padding: "4px 12px", marginTop: 8 }}>
       {shifts.map((s, i) => {
-        const extras = [s.break_minutes > 0 ? `break ${s.break_minutes} min` : null, s.driving_minutes > 0 ? `+${s.driving_minutes} min driving` : null].filter(Boolean).join(" · ");
+        const extras = [s.break_minutes > 0 ? tr("brk", { n: s.break_minutes }) : null, s.driving_minutes > 0 ? tr("drive", { n: s.driving_minutes }) : null].filter(Boolean).join(" · ");
         return (
           <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "9px 0", borderTop: i ? `1px solid ${C.border}` : "none" }}>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{fmtDay(s.work_date)}</div>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{fmtDay(s.work_date, lang)}</div>
               <div style={{ fontSize: 12, color: C.textMuted, marginTop: 2 }}>{fmtClock(s.in_time)} – {fmtClock(s.out_time)}{extras ? ` · ${extras}` : ""}</div>
             </div>
-            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, fontSize: 14, whiteSpace: "nowrap" }}>{fmtHours(s.paid_hours)} h</div>
+            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, fontSize: 14, whiteSpace: "nowrap" }}>{fmtHours(s.paid_hours)} {tr("h")}</div>
           </div>
         );
       })}
-      <div style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", borderTop: `1px solid ${C.border}`, fontSize: 13, fontWeight: 700 }}>
-        <span>Total hours worked</span><span style={{ fontFamily: "'JetBrains Mono', monospace" }}>{fmtHours(total)} h</span>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "9px 0", borderTop: `1px solid ${C.border}`, fontSize: 13, fontWeight: 700 }}>
+        <span>{tr("total")}</span><span style={{ fontFamily: "'JetBrains Mono', monospace", whiteSpace: "nowrap" }}>{fmtHours(total)} {tr("h")}</span>
       </div>
     </div>
   );
 }
-function MyPayCard({ rows, shifts, t }) {
+function MyPayCard({ rows, shifts, t, lang }) {
   const [open, setOpen] = useState(() => new Set(["latest"]));
   const toggle = k => setOpen(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
-  const linkBtn = { background: "none", border: "none", padding: 0, color: C.accent, fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit" };
+  const tr = payT(lang);
+  const linkBtn = { background: "none", border: "none", padding: 0, color: C.accent, fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit", textAlign: "left" };
   const box = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 24, marginBottom: 18 };
   const label = { fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 };
-  const title = (t && t.myPay) || "My hours & pay";
+  const title = tr("title");
   if (rows === null) return <div style={box}><div style={{ fontWeight: 700, fontSize: 15 }}>{title}</div><div style={{ color: C.textMuted, fontSize: 13, marginTop: 8 }}>{(t && t.loading) || "Loading..."}</div></div>;
-  if (!rows.length) return <div style={box}><div style={{ fontWeight: 700, fontSize: 15 }}>{title}</div><div style={{ color: C.textMuted, fontSize: 13, marginTop: 8 }}>No finalised weeks yet. Your hours and pay appear here once each week is finalised.</div></div>;
+  if (!rows.length) return <div style={box}><div style={{ fontWeight: 700, fontSize: 15 }}>{title}</div><div style={{ color: C.textMuted, fontSize: 13, marginTop: 8 }}>{tr("none")}</div></div>;
   const latest = rows[0];
-  const ending = r => `${r.period_weeks === 2 ? "Fortnight" : "Week"} ending ${fmtPayDate(r.week_end)}`;
+  const ending = r => tr(r.period_weeks === 2 ? "fortnight" : "week", { d: fmtPayDate(r.week_end, lang) });
   return (
     <div style={box}>
       <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{title}</div>
       <div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16 }}>{ending(latest)}</div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 18 }}>
-        {[["Hours worked", fmtHours(latest.hours_worked), C.text, false], ["Hours paid", fmtHours(latest.hours_paid), C.text, false], ["Gross pay", fmtGross(latest.gross_pay), C.green, true]].map(([k, v, col, wide]) =>
-          <div key={k} style={{ background: C.surfaceAlt, borderRadius: 10, padding: "12px 14px", minWidth: 0, gridColumn: wide ? "1 / -1" : "auto" }}><div style={{ ...label, fontSize: 10 }}>{k}</div><div style={{ fontSize: wide ? 26 : 22, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", marginTop: 4, color: col, whiteSpace: "nowrap" }}>{v}</div></div>)}
+        {[[tr("worked"), fmtHours(latest.hours_worked), C.text, false], [tr("paid"), fmtHours(latest.hours_paid), C.text, false], [tr("gross"), fmtGross(latest.gross_pay), C.green, true]].map(([k, v, col, wide]) =>
+          <div key={k} style={{ background: C.surfaceAlt, borderRadius: 10, padding: "12px 14px", minWidth: 0, gridColumn: wide ? "1 / -1" : "auto" }}><div style={{ ...label, fontSize: 10, overflowWrap: "break-word" }}>{k}</div><div style={{ fontSize: wide ? 26 : 22, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", marginTop: 4, color: col, whiteSpace: "nowrap" }}>{v}</div></div>)}
       </div>
       {shifts !== undefined && <div style={{ marginTop: -8, marginBottom: 18 }}>
-        <button onClick={() => toggle("latest")} style={linkBtn}>{open.has("latest") ? "Hide daily breakdown ▴" : "Show daily breakdown ▾"}</button>
-        {open.has("latest") && (shifts === null ? <div style={{ fontSize: 12, color: C.textMuted, padding: "8px 0" }}>Loading…</div> : <ShiftBreakdown shifts={shiftsFor(shifts, latest)} total={latest.hours_worked} />)}
+        <button onClick={() => toggle("latest")} style={linkBtn}>{open.has("latest") ? tr("hideDaily") : tr("showDaily")}</button>
+        {open.has("latest") && (shifts === null ? <div style={{ fontSize: 12, color: C.textMuted, padding: "8px 0" }}>{(t && t.loading) || "Loading..."}</div> : <ShiftBreakdown shifts={shiftsFor(shifts, latest)} total={latest.hours_worked} lang={lang} />)}
       </div>}
       {rows.length > 1 && <div>
-        <div style={{ ...label, marginBottom: 6 }}>Earlier weeks</div>
+        <div style={{ ...label, marginBottom: 6 }}>{tr("earlier")}</div>
         {rows.slice(1).map((r, i) => { const k = `${r.week_end}-${r.period_weeks}`; return <div key={k} style={{ padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-            <div style={{ minWidth: 0 }}><div style={{ fontSize: 13 }}>{ending(r)}</div><div style={{ fontSize: 12, color: C.textMuted, marginTop: 2 }}>{fmtHours(r.hours_worked)} h worked · {fmtHours(r.hours_paid)} h paid</div>
-              {shifts !== undefined && <button onClick={() => toggle(k)} style={{ ...linkBtn, marginTop: 4 }}>{open.has(k) ? "Hide days ▴" : "Show days ▾"}</button>}</div>
+            <div style={{ minWidth: 0 }}><div style={{ fontSize: 13 }}>{ending(r)}</div><div style={{ fontSize: 12, color: C.textMuted, marginTop: 2 }}>{tr("wp", { w: fmtHours(r.hours_worked), p: fmtHours(r.hours_paid) })}</div>
+              {shifts !== undefined && <button onClick={() => toggle(k)} style={{ ...linkBtn, marginTop: 4 }}>{open.has(k) ? tr("hideDays") : tr("showDays")}</button>}</div>
             <div style={{ fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", fontSize: 14, whiteSpace: "nowrap" }}>{fmtGross(r.gross_pay)}</div>
           </div>
-          {open.has(k) && shifts && <ShiftBreakdown shifts={shiftsFor(shifts, r)} total={r.hours_worked} />}
+          {open.has(k) && shifts && <ShiftBreakdown shifts={shiftsFor(shifts, r)} total={r.hours_worked} lang={lang} />}
         </div>; })}
       </div>}
-      <div style={{ color: C.textDim, fontSize: 11, marginTop: 14 }}>Gross pay is before tax and other deductions. Your payslip shows your take-home pay.</div>
+      <div style={{ color: C.textDim, fontSize: 11, marginTop: 14 }}>{tr("note")}</div>
     </div>
   );
 }
@@ -1809,7 +1829,7 @@ export default function App() {
             <div style={lbl}>{t.pickRateTrend}</div><div style={{ overflowX: "auto" }}><PickChart history={empSelfView.pickHistory} width={660} height={170} t={t} /></div>
           </div>}
           {empSelfView.notes && <div style={{ ...card, marginBottom: 18 }}><div style={lbl}>{t.notesFromManager}</div><div style={{ fontSize: 13, lineHeight: 1.6, marginTop: 6 }}>{empSelfView.notes}</div></div>}
-          <MyPayCard rows={myPay} shifts={myShifts} t={t} />
+          <MyPayCard rows={myPay} shifts={myShifts} t={t} lang={lang} />
           <div style={card}>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{t.docProgress}</div><div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16 }}>{t.yourDocStatus}</div>
             {aDocs.length === 0 && <div style={{ color: C.textDim }}>{t.noDocsAssigned}</div>}
@@ -1910,7 +1930,7 @@ export default function App() {
           <button style={nb(view === "employees" || view === "detail")} onClick={() => setView("employees")}>{t.employees}</button>
           {isManager && <button style={nb(view === "documents")} onClick={() => setView("documents")}>{t.documents}</button>}
           <button style={nb(view === "onboarding")} onClick={() => setView("onboarding")}>Onboarding</button>
-          {isSupervisor && <button style={nb(view === "mypay")} onClick={() => setView("mypay")}>My pay</button>}
+          {isSupervisor && <button style={nb(view === "mypay")} onClick={() => setView("mypay")}>{payT(lang)("tab")}</button>}
           {isManager && <button style={nb(view === "audits" || view === "auditDetail")} onClick={() => setView("audits")}>Audits</button>}
           {isManager && <button style={nb(view === "assistant")} onClick={() => setView("assistant")}>✨ Assistant</button>}
           {isManager && <button onClick={() => exportXLS(activeEmps, docs, t)} style={{ padding: "9px 16px", borderRadius: 8, border: "none", background: "rgba(34,197,94,0.15)", color: C.green, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>📊 {t.exportExcel}</button>}
@@ -2280,7 +2300,7 @@ export default function App() {
           </div>);
         })()}
 
-        {view === "mypay" && isSupervisor && <div style={{ maxWidth: 720 }}><MyPayCard rows={myPay} shifts={myShifts} t={t} /></div>}
+        {view === "mypay" && isSupervisor && <div style={{ maxWidth: 720 }}><MyPayCard rows={myPay} shifts={myShifts} t={t} lang={lang} /></div>}
 
         {view === "assistant" && isManager && <AssistantView emps={emps} docs={docs} obDocs={obDocs} obSubs={obSubs} />}
 
