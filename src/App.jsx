@@ -1256,6 +1256,39 @@ function ManagerReviewDetail({ sub, doc, empName, onApprove, onReject, onBack, t
   );
 }
 
+
+// ── Staff "My hours & pay" (finalised/locked pay runs only; see pt_emp_pay / pt_my_pay) ──
+function fmtPayDate(d) { try { return new Date(d + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; } }
+function fmtHours(h) { const n = Number(h); return isFinite(n) ? (Math.round(n * 100) / 100).toString() : "—"; }
+function fmtGross(g) { const n = Number(g); return isFinite(n) ? "£" + n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"; }
+function MyPayCard({ rows, t }) {
+  const box = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 24, marginBottom: 18 };
+  const label = { fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 };
+  const title = (t && t.myPay) || "My hours & pay";
+  if (rows === null) return <div style={box}><div style={{ fontWeight: 700, fontSize: 15 }}>{title}</div><div style={{ color: C.textMuted, fontSize: 13, marginTop: 8 }}>{(t && t.loading) || "Loading..."}</div></div>;
+  if (!rows.length) return <div style={box}><div style={{ fontWeight: 700, fontSize: 15 }}>{title}</div><div style={{ color: C.textMuted, fontSize: 13, marginTop: 8 }}>No finalised weeks yet. Your hours and pay appear here once each week is finalised.</div></div>;
+  const latest = rows[0];
+  const ending = r => `${r.period_weeks === 2 ? "Fortnight" : "Week"} ending ${fmtPayDate(r.week_end)}`;
+  return (
+    <div style={box}>
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{title}</div>
+      <div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16 }}>{ending(latest)}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginBottom: 18 }}>
+        {[["Hours worked", fmtHours(latest.hours_worked), C.text, false], ["Hours paid", fmtHours(latest.hours_paid), C.text, false], ["Gross pay", fmtGross(latest.gross_pay), C.green, true]].map(([k, v, col, wide]) =>
+          <div key={k} style={{ background: C.surfaceAlt, borderRadius: 10, padding: "12px 14px", minWidth: 0, gridColumn: wide ? "1 / -1" : "auto" }}><div style={{ ...label, fontSize: 10 }}>{k}</div><div style={{ fontSize: wide ? 26 : 22, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", marginTop: 4, color: col, whiteSpace: "nowrap" }}>{v}</div></div>)}
+      </div>
+      {rows.length > 1 && <div>
+        <div style={{ ...label, marginBottom: 6 }}>Earlier weeks</div>
+        {rows.slice(1).map((r, i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
+          <div style={{ minWidth: 0 }}><div style={{ fontSize: 13 }}>{ending(r)}</div><div style={{ fontSize: 12, color: C.textMuted, marginTop: 2 }}>{fmtHours(r.hours_worked)} h worked · {fmtHours(r.hours_paid)} h paid</div></div>
+          <div style={{ fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", fontSize: 14, whiteSpace: "nowrap" }}>{fmtGross(r.gross_pay)}</div>
+        </div>)}
+      </div>}
+      <div style={{ color: C.textDim, fontSize: 11, marginTop: 14 }}>Gross pay is before tax and other deductions. Your payslip shows your take-home pay.</div>
+    </div>
+  );
+}
+
 // ═══════ MAIN APP ═══════
 export default function App() {
   const { emps, setEmps, saveEmp, deleteEmp, loaded: eL, refresh: refreshEmps } = useEmployees();
@@ -1271,6 +1304,14 @@ export default function App() {
   const [newPw, setNewPw] = useState(""); const [newPw2, setNewPw2] = useState(""); const [pwMsg, setPwMsg] = useState(""); const [pwBusy, setPwBusy] = useState(false);
   useEffect(() => onPasswordRecovery(() => setRecovering(true)), []);
   const [mgrMode, setMgrMode] = useState(false); const [mgrEmail, setMgrEmail] = useState(""); const [mgrPw, setMgrPw] = useState(""); const [mgrBusy, setMgrBusy] = useState(false);
+  const [myPay, setMyPay] = useState(null);
+  useEffect(() => {
+    if (auth?.role !== "supervisor") return;
+    let live = true;
+    setMyPay(null);
+    supabase.rpc("pt_my_pay").then(({ data }) => { if (live) setMyPay(Array.isArray(data) ? data : []); }, () => { if (live) setMyPay([]); });
+    return () => { live = false; };
+  }, [auth?.role]);
   const [empRecord, setEmpRecord] = useState(null); const [empSubs, setEmpSubs] = useState([]); const [empCreds, setEmpCreds] = useState(null); const [obRedo, setObRedo] = useState(null);
   const [view, setView] = useState("dashboard"); const [selId, setSelId] = useState(null);
   const [search, setSearch] = useState(""); const [sigDocId, setSigDocId] = useState(null); const [viewSig, setViewSig] = useState(null);
@@ -1338,7 +1379,7 @@ export default function App() {
   const authUser = auth ? emps.find(e => e.id === auth.id) : null;
 
   const managerSignOut = async () => { try { await signOut(); } catch {} setAuth(null); setEmpRecord(null); setEmpSubs([]); setEmpCreds(null); };
-  const empSignOut = () => { setAuth(null); setEmpRecord(null); setEmpSubs([]); setEmpCreds(null); setObRedo(null); };
+  const empSignOut = () => { setAuth(null); setEmpRecord(null); setEmpSubs([]); setEmpCreds(null); setObRedo(null); setMyPay(null); };
   const mgrLogin = async () => {
     setLErr(""); setMgrBusy(true);
     try { await signIn(mgrEmail, mgrPw); setMgrEmail(""); setMgrPw(""); }
@@ -1363,6 +1404,8 @@ export default function App() {
         const { data: obs } = await supabase.rpc("pt_emp_onboarding", { p_username: trimUser, p_pin: pin });
         setEmpSubs(Array.isArray(obs) ? obs : []);
       } catch { setEmpSubs([]); }
+      setMyPay(null);
+      supabase.rpc("pt_emp_pay", { p_username: trimUser, p_pin: pin }).then(({ data }) => setMyPay(Array.isArray(data) ? data : []), () => setMyPay([]));
       setAuth({ role: "employee", id: row.id });
       setPin(""); setLoginUser(""); return;
     }
@@ -1722,6 +1765,7 @@ export default function App() {
             <div style={lbl}>{t.pickRateTrend}</div><div style={{ overflowX: "auto" }}><PickChart history={empSelfView.pickHistory} width={660} height={170} t={t} /></div>
           </div>}
           {empSelfView.notes && <div style={{ ...card, marginBottom: 18 }}><div style={lbl}>{t.notesFromManager}</div><div style={{ fontSize: 13, lineHeight: 1.6, marginTop: 6 }}>{empSelfView.notes}</div></div>}
+          <MyPayCard rows={myPay} t={t} />
           <div style={card}>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{t.docProgress}</div><div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16 }}>{t.yourDocStatus}</div>
             {aDocs.length === 0 && <div style={{ color: C.textDim }}>{t.noDocsAssigned}</div>}
@@ -1822,6 +1866,7 @@ export default function App() {
           <button style={nb(view === "employees" || view === "detail")} onClick={() => setView("employees")}>{t.employees}</button>
           {isManager && <button style={nb(view === "documents")} onClick={() => setView("documents")}>{t.documents}</button>}
           <button style={nb(view === "onboarding")} onClick={() => setView("onboarding")}>Onboarding</button>
+          {isSupervisor && <button style={nb(view === "mypay")} onClick={() => setView("mypay")}>My pay</button>}
           {isManager && <button style={nb(view === "audits" || view === "auditDetail")} onClick={() => setView("audits")}>Audits</button>}
           {isManager && <button style={nb(view === "assistant")} onClick={() => setView("assistant")}>✨ Assistant</button>}
           {isManager && <button onClick={() => exportXLS(activeEmps, docs, t)} style={{ padding: "9px 16px", borderRadius: 8, border: "none", background: "rgba(34,197,94,0.15)", color: C.green, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>📊 {t.exportExcel}</button>}
@@ -2190,6 +2235,8 @@ export default function App() {
             </div>
           </div>);
         })()}
+
+        {view === "mypay" && isSupervisor && <div style={{ maxWidth: 720 }}><MyPayCard rows={myPay} t={t} /></div>}
 
         {view === "assistant" && isManager && <AssistantView emps={emps} docs={docs} obDocs={obDocs} obSubs={obSubs} />}
 
