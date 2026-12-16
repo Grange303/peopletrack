@@ -1261,7 +1261,38 @@ function ManagerReviewDetail({ sub, doc, empName, onApprove, onReject, onBack, t
 function fmtPayDate(d) { try { return new Date(d + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); } catch { return d; } }
 function fmtHours(h) { const n = Number(h); return isFinite(n) ? (Math.round(n * 100) / 100).toString() : "—"; }
 function fmtGross(g) { const n = Number(g); return isFinite(n) ? "£" + n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"; }
-function MyPayCard({ rows, t }) {
+const LDN = "Europe/London";
+function fmtClock(ts) { try { return new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: LDN }); } catch { return "—"; } }
+function fmtDay(d) { try { return new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }); } catch { return d; } }
+function shiftsFor(shifts, r) { return (shifts || []).filter(s => s.work_date >= r.week_start && s.work_date <= r.week_end).sort((a, b) => String(a.in_time).localeCompare(String(b.in_time))); }
+// Day-by-day hours for one pay period. paid_hours per shift = clocked - break + driving,
+// and sums exactly to the period's "hours worked" (same source the harvest app pays from).
+function ShiftBreakdown({ shifts, total }) {
+  if (!shifts.length) return <div style={{ fontSize: 12, color: C.textMuted, padding: "8px 0" }}>No clock-in records for this period.</div>;
+  return (
+    <div style={{ background: C.surfaceAlt, borderRadius: 10, padding: "4px 12px", marginTop: 8 }}>
+      {shifts.map((s, i) => {
+        const extras = [s.break_minutes > 0 ? `break ${s.break_minutes} min` : null, s.driving_minutes > 0 ? `+${s.driving_minutes} min driving` : null].filter(Boolean).join(" · ");
+        return (
+          <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "9px 0", borderTop: i ? `1px solid ${C.border}` : "none" }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{fmtDay(s.work_date)}</div>
+              <div style={{ fontSize: 12, color: C.textMuted, marginTop: 2 }}>{fmtClock(s.in_time)} – {fmtClock(s.out_time)}{extras ? ` · ${extras}` : ""}</div>
+            </div>
+            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontWeight: 700, fontSize: 14, whiteSpace: "nowrap" }}>{fmtHours(s.paid_hours)} h</div>
+          </div>
+        );
+      })}
+      <div style={{ display: "flex", justifyContent: "space-between", padding: "9px 0", borderTop: `1px solid ${C.border}`, fontSize: 13, fontWeight: 700 }}>
+        <span>Total hours worked</span><span style={{ fontFamily: "'JetBrains Mono', monospace" }}>{fmtHours(total)} h</span>
+      </div>
+    </div>
+  );
+}
+function MyPayCard({ rows, shifts, t }) {
+  const [open, setOpen] = useState(() => new Set(["latest"]));
+  const toggle = k => setOpen(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const linkBtn = { background: "none", border: "none", padding: 0, color: C.accent, fontWeight: 600, fontSize: 12, cursor: "pointer", fontFamily: "inherit" };
   const box = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 24, marginBottom: 18 };
   const label = { fontSize: 11, color: C.textMuted, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 };
   const title = (t && t.myPay) || "My hours & pay";
@@ -1277,12 +1308,20 @@ function MyPayCard({ rows, t }) {
         {[["Hours worked", fmtHours(latest.hours_worked), C.text, false], ["Hours paid", fmtHours(latest.hours_paid), C.text, false], ["Gross pay", fmtGross(latest.gross_pay), C.green, true]].map(([k, v, col, wide]) =>
           <div key={k} style={{ background: C.surfaceAlt, borderRadius: 10, padding: "12px 14px", minWidth: 0, gridColumn: wide ? "1 / -1" : "auto" }}><div style={{ ...label, fontSize: 10 }}>{k}</div><div style={{ fontSize: wide ? 26 : 22, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", marginTop: 4, color: col, whiteSpace: "nowrap" }}>{v}</div></div>)}
       </div>
+      {shifts !== undefined && <div style={{ marginTop: -8, marginBottom: 18 }}>
+        <button onClick={() => toggle("latest")} style={linkBtn}>{open.has("latest") ? "Hide daily breakdown ▴" : "Show daily breakdown ▾"}</button>
+        {open.has("latest") && (shifts === null ? <div style={{ fontSize: 12, color: C.textMuted, padding: "8px 0" }}>Loading…</div> : <ShiftBreakdown shifts={shiftsFor(shifts, latest)} total={latest.hours_worked} />)}
+      </div>}
       {rows.length > 1 && <div>
         <div style={{ ...label, marginBottom: 6 }}>Earlier weeks</div>
-        {rows.slice(1).map((r, i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
-          <div style={{ minWidth: 0 }}><div style={{ fontSize: 13 }}>{ending(r)}</div><div style={{ fontSize: 12, color: C.textMuted, marginTop: 2 }}>{fmtHours(r.hours_worked)} h worked · {fmtHours(r.hours_paid)} h paid</div></div>
-          <div style={{ fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", fontSize: 14, whiteSpace: "nowrap" }}>{fmtGross(r.gross_pay)}</div>
-        </div>)}
+        {rows.slice(1).map((r, i) => { const k = `${r.week_end}-${r.period_weeks}`; return <div key={k} style={{ padding: "10px 0", borderTop: `1px solid ${C.border}` }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <div style={{ minWidth: 0 }}><div style={{ fontSize: 13 }}>{ending(r)}</div><div style={{ fontSize: 12, color: C.textMuted, marginTop: 2 }}>{fmtHours(r.hours_worked)} h worked · {fmtHours(r.hours_paid)} h paid</div>
+              {shifts !== undefined && <button onClick={() => toggle(k)} style={{ ...linkBtn, marginTop: 4 }}>{open.has(k) ? "Hide days ▴" : "Show days ▾"}</button>}</div>
+            <div style={{ fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", fontSize: 14, whiteSpace: "nowrap" }}>{fmtGross(r.gross_pay)}</div>
+          </div>
+          {open.has(k) && shifts && <ShiftBreakdown shifts={shiftsFor(shifts, r)} total={r.hours_worked} />}
+        </div>; })}
       </div>}
       <div style={{ color: C.textDim, fontSize: 11, marginTop: 14 }}>Gross pay is before tax and other deductions. Your payslip shows your take-home pay.</div>
     </div>
@@ -1305,11 +1344,14 @@ export default function App() {
   useEffect(() => onPasswordRecovery(() => setRecovering(true)), []);
   const [mgrMode, setMgrMode] = useState(false); const [mgrEmail, setMgrEmail] = useState(""); const [mgrPw, setMgrPw] = useState(""); const [mgrBusy, setMgrBusy] = useState(false);
   const [myPay, setMyPay] = useState(null);
+  const [myShifts, setMyShifts] = useState(null);
   useEffect(() => {
     if (auth?.role !== "supervisor") return;
     let live = true;
     setMyPay(null);
     supabase.rpc("pt_my_pay").then(({ data }) => { if (live) setMyPay(Array.isArray(data) ? data : []); }, () => { if (live) setMyPay([]); });
+    setMyShifts(null);
+    supabase.rpc("pt_my_shifts").then(({ data }) => { if (live) setMyShifts(Array.isArray(data) ? data : []); }, () => { if (live) setMyShifts([]); });
     return () => { live = false; };
   }, [auth?.role]);
   const [empRecord, setEmpRecord] = useState(null); const [empSubs, setEmpSubs] = useState([]); const [empCreds, setEmpCreds] = useState(null); const [obRedo, setObRedo] = useState(null);
@@ -1379,7 +1421,7 @@ export default function App() {
   const authUser = auth ? emps.find(e => e.id === auth.id) : null;
 
   const managerSignOut = async () => { try { await signOut(); } catch {} setAuth(null); setEmpRecord(null); setEmpSubs([]); setEmpCreds(null); };
-  const empSignOut = () => { setAuth(null); setEmpRecord(null); setEmpSubs([]); setEmpCreds(null); setObRedo(null); setMyPay(null); };
+  const empSignOut = () => { setAuth(null); setEmpRecord(null); setEmpSubs([]); setEmpCreds(null); setObRedo(null); setMyPay(null); setMyShifts(null); };
   const mgrLogin = async () => {
     setLErr(""); setMgrBusy(true);
     try { await signIn(mgrEmail, mgrPw); setMgrEmail(""); setMgrPw(""); }
@@ -1406,6 +1448,8 @@ export default function App() {
       } catch { setEmpSubs([]); }
       setMyPay(null);
       supabase.rpc("pt_emp_pay", { p_username: trimUser, p_pin: pin }).then(({ data }) => setMyPay(Array.isArray(data) ? data : []), () => setMyPay([]));
+      setMyShifts(null);
+      supabase.rpc("pt_emp_shifts", { p_username: trimUser, p_pin: pin }).then(({ data }) => setMyShifts(Array.isArray(data) ? data : []), () => setMyShifts([]));
       setAuth({ role: "employee", id: row.id });
       setPin(""); setLoginUser(""); return;
     }
@@ -1765,7 +1809,7 @@ export default function App() {
             <div style={lbl}>{t.pickRateTrend}</div><div style={{ overflowX: "auto" }}><PickChart history={empSelfView.pickHistory} width={660} height={170} t={t} /></div>
           </div>}
           {empSelfView.notes && <div style={{ ...card, marginBottom: 18 }}><div style={lbl}>{t.notesFromManager}</div><div style={{ fontSize: 13, lineHeight: 1.6, marginTop: 6 }}>{empSelfView.notes}</div></div>}
-          <MyPayCard rows={myPay} t={t} />
+          <MyPayCard rows={myPay} shifts={myShifts} t={t} />
           <div style={card}>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{t.docProgress}</div><div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16 }}>{t.yourDocStatus}</div>
             {aDocs.length === 0 && <div style={{ color: C.textDim }}>{t.noDocsAssigned}</div>}
@@ -2236,7 +2280,7 @@ export default function App() {
           </div>);
         })()}
 
-        {view === "mypay" && isSupervisor && <div style={{ maxWidth: 720 }}><MyPayCard rows={myPay} t={t} /></div>}
+        {view === "mypay" && isSupervisor && <div style={{ maxWidth: 720 }}><MyPayCard rows={myPay} shifts={myShifts} t={t} /></div>}
 
         {view === "assistant" && isManager && <AssistantView emps={emps} docs={docs} obDocs={obDocs} obSubs={obSubs} />}
 
