@@ -1186,7 +1186,7 @@ function OnboardingDocView({ doc, existing, empName, onSubmit, onCancel, t, defa
 }
 
 // ── Onboarding: Manager Review Detail ──
-function ManagerReviewDetail({ sub, doc, empName, onApprove, onReject, onBack, t }) {
+function ManagerReviewDetail({ sub, doc, empName, onApprove, onReject, onBack, t, selfReview }) {
   const [notes, setNotes] = useState(sub.manager_notes || "");
   const [sigPng, setSigPng] = useState(null);
   const [empSig, setEmpSig] = useState(sub.signature_png || null);
@@ -1250,7 +1250,7 @@ function ManagerReviewDetail({ sub, doc, empName, onApprove, onReject, onBack, t
 
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <button onClick={() => onReject(notes)} style={{ padding: "9px 18px", borderRadius: 8, border: "none", background: C.redSoft, color: C.red, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Send Back for Redo</button>
-        <button onClick={() => { if (!hasDrawn) return; onApprove(notes, canvasRef.current.toDataURL("image/png")); }} style={{ padding: "9px 22px", borderRadius: 8, border: "none", background: C.green, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", opacity: hasDrawn ? 1 : 0.4 }}>Approve & Countersign</button>
+        {selfReview ? <span style={{ alignSelf: "center", fontSize: 12, color: C.textMuted }}>This is your own form — another manager needs to approve it.</span> : <button onClick={() => { if (!hasDrawn) return; onApprove(notes, canvasRef.current.toDataURL("image/png")); }} style={{ padding: "9px 22px", borderRadius: 8, border: "none", background: C.green, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", opacity: hasDrawn ? 1 : 0.4 }}>Approve & Countersign</button>}
       </div>
     </div>
   );
@@ -1365,6 +1365,19 @@ export default function App() {
   const [mgrMode, setMgrMode] = useState(false); const [mgrEmail, setMgrEmail] = useState(""); const [mgrPw, setMgrPw] = useState(""); const [mgrBusy, setMgrBusy] = useState(false);
   const [myPay, setMyPay] = useState(null);
   const [myShifts, setMyShifts] = useState(null);
+  const [mySubs, setMySubs] = useState([]);
+  // The signed-in manager's/supervisor's own staff record (matched by login email), or null.
+  const [myStaffId, setMyStaffId] = useState(null);
+  const loadMySubs = useCallback(async () => {
+    try { const { data } = await supabase.rpc("pt_my_onboarding"); setMySubs(Array.isArray(data) ? data : []); } catch { setMySubs([]); }
+  }, []);
+  useEffect(() => {
+    if (auth?.role !== "manager" && auth?.role !== "supervisor") { setMySubs([]); setMyStaffId(null); return; }
+    let live = true;
+    supabase.rpc("pt_my_staff_id").then(({ data }) => { if (live) setMyStaffId(typeof data === "string" && data ? data : null); }, () => { if (live) setMyStaffId(null); });
+    loadMySubs();
+    return () => { live = false; };
+  }, [auth?.role, auth?.email, loadMySubs]);
   useEffect(() => {
     if (auth?.role !== "supervisor") return;
     let live = true;
@@ -1545,7 +1558,14 @@ export default function App() {
   // Apply a document check (SOP review / contract sign / open). Employees go
   // through the PIN-gated function so they can only ever touch their own record;
   // managers and supervisors write directly.
+  // Managers/supervisors acting on their OWN record (My documents).
+  const isSelfStaff = (empId) => !!auth && auth.role !== "employee" && !!myStaffId && empId === myStaffId;
   const applyDocCheck = async (empId, docId, check) => {
+    if (isSelfStaff(empId)) {
+      await supabase.rpc("pt_my_sign", { p_doc_id: docId, p_check: check });
+      await refreshEmps();
+      return;
+    }
     if (auth?.role === "employee" && empCreds) {
       const { data } = await supabase.rpc("pt_emp_sign", { p_username: empCreds.username, p_pin: empCreds.pin, p_doc_id: docId, p_check: check });
       if (data) setEmpRecord(r => r ? { ...r, docChecks: data } : r);
@@ -1581,6 +1601,13 @@ export default function App() {
   const submitOnboardingDoc = async (empId, docId, answers, sigPng) => {
     const doc = obDocs.find(d => d.id === docId);
     const flags = doc ? computeFlags(doc, answers) : [];
+    if (isSelfStaff(empId)) {
+      await supabase.rpc("pt_my_submit_onboarding", { p_document_id: docId, p_answers: answers, p_signature: sigPng, p_flags: flags });
+      await loadMySubs();
+      if (auth?.role === "manager") refreshObSubs();
+      setObOpenDocId(null); setObRedo(null);
+      return;
+    }
     if (auth?.role === "employee" && empCreds) {
       await supabase.rpc("pt_emp_submit_onboarding", { p_username: empCreds.username, p_pin: empCreds.pin, p_document_id: docId, p_answers: answers, p_signature: sigPng, p_flags: flags });
       try { const { data: obs } = await supabase.rpc("pt_emp_onboarding", { p_username: empCreds.username, p_pin: empCreds.pin }); setEmpSubs(Array.isArray(obs) ? obs : []); } catch {}
@@ -1806,45 +1833,28 @@ export default function App() {
     </div>
   );
 
-  // ═══════ EMPLOYEE VIEW ═══════
-  if (!isManager && !isSupervisor) {
-    const empSelfView = empRecord;
-    if (!empSelfView) return <div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center", color: C.textMuted, fontFamily: "'DM Sans', sans-serif" }}><div style={{ textAlign: "center" }}><div style={{ fontSize: 16, marginBottom: 12 }}>Account not found</div><button onClick={empSignOut} style={{ padding: "9px 18px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.signOut}</button></div></div>;
-    const aDocs = getAssignedDocs(docs, empSelfView.id); const sp = docPct(empSelfView.docChecks, aDocs);
-    const showPick = empSelfView.trackPickRate !== false;
-    const last = empSelfView.pickHistory[empSelfView.pickHistory.length - 1]; const lPick = last ? last.rate : null; const lWk = last ? last.wk : null; const lTgt = lWk ? getTarget(lWk) : 14;
-    const tr = empSelfView.pickHistory.length >= 2 ? empSelfView.pickHistory[empSelfView.pickHistory.length - 1].rate - empSelfView.pickHistory[empSelfView.pickHistory.length - 2].rate : 0;
-    return (
-      <div style={{ minHeight: "100vh", background: C.bg, color: C.text, fontFamily: "'DM Sans', 'Segoe UI', sans-serif" }}>
-        <div style={{ borderBottom: `1px solid ${C.border}`, padding: "14px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", background: C.surface, flexWrap: "wrap", gap: 8 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}><div style={{ width: 34, height: 34, borderRadius: 9, background: `linear-gradient(135deg, ${C.accent}, ${C.purple})`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, fontWeight: 700, color: "#fff" }}>P</div><div><div style={{ fontWeight: 700, fontSize: 15 }}>{t.welcome}, {empSelfView.name.split(" ")[0]}</div><div style={{ fontSize: 11, color: C.textMuted }}>{roleLabel(empSelfView.role)}</div></div></div>
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}><LangSel lang={lang} setLang={setLang} /><button onClick={empSignOut} style={{ ...nb(false), color: C.red, fontSize: 12 }}>{t.signOut}</button></div>
-        </div>
-        <div style={{ maxWidth: 720, margin: "0 auto", padding: "28px 20px" }}>
-          {showPick && <div style={{ ...card, marginBottom: 18 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16, flexWrap: "wrap", gap: 12 }}>
-              <div><div style={lbl}>{t.latestPickRate} {lWk ? `(${t.wk} ${lWk})` : ""}</div><div style={{ display: "flex", alignItems: "baseline", gap: 10 }}><span style={{ fontSize: 42, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: lPick !== null ? (lPick >= lTgt ? C.green : C.red) : C.textDim }}>{lPick !== null ? lPick.toFixed ? lPick.toFixed(1) : lPick : "—"}</span><span style={{ fontSize: 14, color: C.textMuted }}>/ {typeof lTgt === "number" ? lTgt.toFixed(1) : lTgt} kg/hr</span>{tr !== 0 && <span style={{ fontSize: 13, fontWeight: 600, color: tr > 0 ? C.green : C.red }}>{tr > 0 ? "▲" : "▼"} {Math.abs(tr).toFixed(1)}</span>}</div>{lPick !== null && <Badge color={lPick >= lTgt ? C.green : C.red} bg={lPick >= lTgt ? C.greenSoft : C.redSoft}>{lPick >= lTgt ? t.aboveTarget : t.belowTarget}</Badge>}</div>
-              <div style={{ textAlign: "right" }}><div style={lbl}>{t.docProgress}</div><div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}><Ring percent={sp} size={40} stroke={4} color={sp === 100 ? C.green : sp >= 50 ? C.amber : C.red} /><span style={{ fontSize: 18, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{sp}%</span></div></div>
-            </div>
-            <div style={lbl}>{t.pickRateTrend}</div><div style={{ overflowX: "auto" }}><PickChart history={empSelfView.pickHistory} width={660} height={170} t={t} /></div>
-          </div>}
-          {empSelfView.notes && <div style={{ ...card, marginBottom: 18 }}><div style={lbl}>{t.notesFromManager}</div><div style={{ fontSize: 13, lineHeight: 1.6, marginTop: 6 }}>{empSelfView.notes}</div></div>}
-          <MyPayCard rows={myPay} shifts={myShifts} t={t} lang={lang} />
+  // A person's own documents: SOP reviews, contracts and onboarding forms.
+  // Shared by the worker screen (PIN login) and "My documents" for managers and
+  // supervisors (email login); applyDocCheck / submitOnboardingDoc route each to
+  // the right self-service database function.
+  const renderSelfDocs = (selfRec, selfSubs) => {
+    const aDocs = getAssignedDocs(docs, selfRec.id);
+    return (<>
           <div style={card}>
             <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{t.docProgress}</div><div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16 }}>{t.yourDocStatus}</div>
             {aDocs.length === 0 && <div style={{ color: C.textDim }}>{t.noDocsAssigned}</div>}
-            {["sop", "contract"].map(type => { const td = aDocs.filter(d => d.type === type); if (!td.length) return null; return (<div key={type} style={{ marginBottom: 16 }}><div style={{ fontSize: 11, color: C.textMuted, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 8 }}>{type === "sop" ? t.sops : t.contracts}</div>{td.map(doc => <EmpDocItem key={doc.id} doc={doc} emp={empSelfView} isMgr={false} />)}</div>); })}
+            {["sop", "contract"].map(type => { const td = aDocs.filter(d => d.type === type); if (!td.length) return null; return (<div key={type} style={{ marginBottom: 16 }}><div style={{ fontSize: 11, color: C.textMuted, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 8 }}>{type === "sop" ? t.sops : t.contracts}</div>{td.map(doc => <EmpDocItem key={doc.id} doc={doc} emp={selfRec} isMgr={false} />)}</div>); })}
           </div>
 
           {/* Employee Onboarding Section */}
-          {obDocs.some(d => obDocAppliesTo(d, empSelfView.id)) && (
+          {obDocs.some(d => obDocAppliesTo(d, selfRec.id)) && (
             <div style={{ ...card, marginTop: 18 }}>
               <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>Onboarding Documents</div>
               <div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16 }}>Complete all onboarding documents below</div>
 
               {obOpenDocId ? (() => {
                 const doc = obDocs.find(d => d.id === obOpenDocId);
-                const existingRaw = empSubs.find(s => s.employee_id === empSelfView.id && s.document_id === obOpenDocId);
+                const existingRaw = selfSubs.find(s => s.employee_id === selfRec.id && s.document_id === obOpenDocId);
                 const existing = obRedo === obOpenDocId ? null : existingRaw;
                 if (!doc) return null;
                 // If rejected — show message with redo button
@@ -1877,11 +1887,11 @@ export default function App() {
                   );
                 }
                 // Pending/draft/no submission — show the document form
-                return <OnboardingDocView doc={doc} existing={existing} empName={empSelfView.name} t={t} defaultLang={lang} onSubmit={(ans, sig) => submitOnboardingDoc(empSelfView.id, doc.id, ans, sig)} onCancel={() => { setObOpenDocId(null); setObRedo(null); }} />;
+                return <OnboardingDocView doc={doc} existing={existing} empName={selfRec.name} t={t} defaultLang={lang} onSubmit={(ans, sig) => submitOnboardingDoc(selfRec.id, doc.id, ans, sig)} onCancel={() => { setObOpenDocId(null); setObRedo(null); }} />;
               })() : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {obDocs.filter(d => obDocAppliesTo(d, empSelfView.id)).map(doc => {
-                    const sub = empSubs.find(s => s.employee_id === empSelfView.id && s.document_id === doc.id);
+                  {obDocs.filter(d => obDocAppliesTo(d, selfRec.id)).map(doc => {
+                    const sub = selfSubs.find(s => s.employee_id === selfRec.id && s.document_id === doc.id);
                     const st = sub?.status;
                     const icon = st === "approved" ? "✅" : st === "flagged" ? "⚠️" : st === "submitted" ? "📨" : st === "rejected" ? "❌" : "📋";
                     const bg = st === "approved" ? C.greenSoft : st === "flagged" || st === "submitted" ? C.amberSoft : st === "rejected" ? C.redSoft : C.surfaceAlt;
@@ -1904,9 +1914,37 @@ export default function App() {
               )}
             </div>
           )}
+        {sigDocId && (() => { const d = docs.find(x => x.id === sigDocId); if (!d) return null; return (<Modal onClose={() => setSigDocId(null)} wide><h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>{d.name}</h3><div style={{ fontSize: 12, color: C.textMuted, marginBottom: 14 }}>{t.reviewSign || "Sign Contract"}</div><ContractSignFlow doc={d} emp={selfRec} lang={lang} t={t} onSign={(sig, name, fv) => signContract(selfRec.id, d.id, sig, name, fv)} onCancel={() => setSigDocId(null)} onCache={(lg, payload) => saveDoc({ ...d, translations: { ...(d.translations || {}), [lg]: payload } })} /></Modal>); })()}
+    </>);
+  };
+
+  // ═══════ EMPLOYEE VIEW ═══════
+  if (!isManager && !isSupervisor) {
+    const empSelfView = empRecord;
+    if (!empSelfView) return <div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center", color: C.textMuted, fontFamily: "'DM Sans', sans-serif" }}><div style={{ textAlign: "center" }}><div style={{ fontSize: 16, marginBottom: 12 }}>Account not found</div><button onClick={empSignOut} style={{ padding: "9px 18px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.signOut}</button></div></div>;
+    const aDocs = getAssignedDocs(docs, empSelfView.id); const sp = docPct(empSelfView.docChecks, aDocs);
+    const showPick = empSelfView.trackPickRate !== false;
+    const last = empSelfView.pickHistory[empSelfView.pickHistory.length - 1]; const lPick = last ? last.rate : null; const lWk = last ? last.wk : null; const lTgt = lWk ? getTarget(lWk) : 14;
+    const tr = empSelfView.pickHistory.length >= 2 ? empSelfView.pickHistory[empSelfView.pickHistory.length - 1].rate - empSelfView.pickHistory[empSelfView.pickHistory.length - 2].rate : 0;
+    return (
+      <div style={{ minHeight: "100vh", background: C.bg, color: C.text, fontFamily: "'DM Sans', 'Segoe UI', sans-serif" }}>
+        <div style={{ borderBottom: `1px solid ${C.border}`, padding: "14px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", background: C.surface, flexWrap: "wrap", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}><div style={{ width: 34, height: 34, borderRadius: 9, background: `linear-gradient(135deg, ${C.accent}, ${C.purple})`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, fontWeight: 700, color: "#fff" }}>P</div><div><div style={{ fontWeight: 700, fontSize: 15 }}>{t.welcome}, {empSelfView.name.split(" ")[0]}</div><div style={{ fontSize: 11, color: C.textMuted }}>{roleLabel(empSelfView.role)}</div></div></div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}><LangSel lang={lang} setLang={setLang} /><button onClick={empSignOut} style={{ ...nb(false), color: C.red, fontSize: 12 }}>{t.signOut}</button></div>
+        </div>
+        <div style={{ maxWidth: 720, margin: "0 auto", padding: "28px 20px" }}>
+          {showPick && <div style={{ ...card, marginBottom: 18 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16, flexWrap: "wrap", gap: 12 }}>
+              <div><div style={lbl}>{t.latestPickRate} {lWk ? `(${t.wk} ${lWk})` : ""}</div><div style={{ display: "flex", alignItems: "baseline", gap: 10 }}><span style={{ fontSize: 42, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", color: lPick !== null ? (lPick >= lTgt ? C.green : C.red) : C.textDim }}>{lPick !== null ? lPick.toFixed ? lPick.toFixed(1) : lPick : "—"}</span><span style={{ fontSize: 14, color: C.textMuted }}>/ {typeof lTgt === "number" ? lTgt.toFixed(1) : lTgt} kg/hr</span>{tr !== 0 && <span style={{ fontSize: 13, fontWeight: 600, color: tr > 0 ? C.green : C.red }}>{tr > 0 ? "▲" : "▼"} {Math.abs(tr).toFixed(1)}</span>}</div>{lPick !== null && <Badge color={lPick >= lTgt ? C.green : C.red} bg={lPick >= lTgt ? C.greenSoft : C.redSoft}>{lPick >= lTgt ? t.aboveTarget : t.belowTarget}</Badge>}</div>
+              <div style={{ textAlign: "right" }}><div style={lbl}>{t.docProgress}</div><div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}><Ring percent={sp} size={40} stroke={4} color={sp === 100 ? C.green : sp >= 50 ? C.amber : C.red} /><span style={{ fontSize: 18, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace" }}>{sp}%</span></div></div>
+            </div>
+            <div style={lbl}>{t.pickRateTrend}</div><div style={{ overflowX: "auto" }}><PickChart history={empSelfView.pickHistory} width={660} height={170} t={t} /></div>
+          </div>}
+          {empSelfView.notes && <div style={{ ...card, marginBottom: 18 }}><div style={lbl}>{t.notesFromManager}</div><div style={{ fontSize: 13, lineHeight: 1.6, marginTop: 6 }}>{empSelfView.notes}</div></div>}
+          <MyPayCard rows={myPay} shifts={myShifts} t={t} lang={lang} />
+          {renderSelfDocs(empSelfView, empSubs)}
         </div>
         {viewSig && <Modal onClose={() => setViewSig(null)}><h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>{t.signature}</h3><img src={viewSig} alt="Sig" style={{ width: "100%", borderRadius: 8, border: `1px solid ${C.border}`, background: C.surfaceAlt }} /><div style={{ textAlign: "right", marginTop: 12 }}><button onClick={() => setViewSig(null)} style={{ padding: "8px 18px", borderRadius: 7, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.close}</button></div></Modal>}
-        {sigDocId && (() => { const d = docs.find(x => x.id === sigDocId); if (!d) return null; return (<Modal onClose={() => setSigDocId(null)} wide><h3 style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>{d.name}</h3><div style={{ fontSize: 12, color: C.textMuted, marginBottom: 14 }}>{t.reviewSign || "Sign Contract"}</div><ContractSignFlow doc={d} emp={empSelfView} lang={lang} t={t} onSign={(sig, name, fv) => signContract(empSelfView.id, d.id, sig, name, fv)} onCancel={() => setSigDocId(null)} onCache={(lg, payload) => saveDoc({ ...d, translations: { ...(d.translations || {}), [lg]: payload } })} /></Modal>); })()}
       </div>
     );
   }
@@ -1930,6 +1968,7 @@ export default function App() {
           <button style={nb(view === "employees" || view === "detail")} onClick={() => setView("employees")}>{t.employees}</button>
           {isManager && <button style={nb(view === "documents")} onClick={() => setView("documents")}>{t.documents}</button>}
           <button style={nb(view === "onboarding")} onClick={() => setView("onboarding")}>Onboarding</button>
+          <button style={nb(view === "mydocs")} onClick={() => setView("mydocs")}>My documents</button>
           {isSupervisor && <button style={nb(view === "mypay")} onClick={() => setView("mypay")}>{payT(lang)("tab")}</button>}
           {isManager && <button style={nb(view === "audits" || view === "auditDetail")} onClick={() => setView("audits")}>Audits</button>}
           {isManager && <button style={nb(view === "assistant")} onClick={() => setView("assistant")}>✨ Assistant</button>}
@@ -2065,7 +2104,7 @@ export default function App() {
             if (!doc) return null;
             return (
               <div style={card}>
-                <ManagerReviewDetail sub={sub} doc={doc} empName={emp?.name || "Unknown"} t={t} onBack={() => setObReviewId(null)} onApprove={(notes, sig) => approveOnboardingSub(sub.id, notes, sig)} onReject={(notes) => rejectOnboardingSub(sub.id, notes)} />
+                <ManagerReviewDetail sub={sub} doc={doc} empName={emp?.name || "Unknown"} t={t} selfReview={!!myStaffId && sub.employee_id === myStaffId} onBack={() => setObReviewId(null)} onApprove={(notes, sig) => approveOnboardingSub(sub.id, notes, sig)} onReject={(notes) => rejectOnboardingSub(sub.id, notes)} />
               </div>
             );
           })()}
@@ -2297,6 +2336,20 @@ export default function App() {
                 </div>);
               })}
             </div>
+          </div>);
+        })()}
+
+        {view === "mydocs" && (() => {
+          const me = myStaffId ? emps.find(e => e.id === myStaffId) : null;
+          return (<div style={{ maxWidth: 720 }}>
+            <h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 4 }}>My documents</h2>
+            {!me ? <div style={{ ...card, marginTop: 16 }}>
+              <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>Your login isn't linked to a staff record yet</div>
+              <div style={{ color: C.textMuted, fontSize: 13, lineHeight: 1.6 }}>My documents shows the contracts, SOPs and onboarding forms on your own staff record. You're signed in as <strong style={{ color: C.text }}>{auth?.email || "this email"}</strong>, but no staff member has that email address. Once a staff record with this email exists, your documents will appear here.</div>
+            </div> : <>
+              <p style={{ color: C.textMuted, marginBottom: 20, fontSize: 13 }}>Your own contracts, SOPs and onboarding forms, {me.name}. Onboarding forms you submit go to a manager for approval.</p>
+              {renderSelfDocs(me, mySubs)}
+            </>}
           </div>);
         })()}
 
