@@ -767,6 +767,160 @@ async function exportAuditPack(audit, ctx, emps, docs, scope = "all") {
   XLSX.writeFile(wb, `AuditPack_${safe}_${todayDate()}.xlsx`);
 }
 
+// ══════════════ COMPLIANCE PDF REPORT ══════════════
+// Per-employee compliance status: onboarding forms, contracts, training/SOPs
+// and right to work (share code etc.). Ticks / crosses are drawn as vector
+// shapes so they print cleanly. jsPDF is loaded on demand like xlsx.
+// Status values: "ok" (tick), "no" (cross), "pending" (amber), "na" (dash).
+function complianceFor(emp, docs, obDocs, obSubs) {
+  const worst = (list) => !list.length ? "na" : list.every(x => x.s === "ok") ? "ok" : list.some(x => x.s === "no") ? "no" : "pending";
+  const fmtD = (v) => { if (!v) return ""; const d = new Date(String(v).length <= 10 ? v + "T00:00:00" : v); return isNaN(d) ? String(v) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); };
+  // Onboarding forms that apply to this person
+  const onboarding = (obDocs || []).filter(d => obDocAppliesTo(d, emp.id)).map(d => {
+    const sub = (obSubs || []).find(x => x.employee_id === emp.id && x.document_id === d.id);
+    if (!sub) return { name: d.title, s: "no", note: "Not submitted" };
+    if (sub.status === "approved") return { name: d.title, s: "ok", note: "Approved " + fmtD(sub.reviewed_at || sub.submitted_at) };
+    if (sub.status === "rejected") return { name: d.title, s: "no", note: "Rejected - needs redoing" };
+    if (sub.status === "flagged") return { name: d.title, s: "pending", note: "Flagged - awaiting manager review" };
+    return { name: d.title, s: "pending", note: "Submitted " + fmtD(sub.submitted_at) + " - awaiting approval" };
+  });
+  const assigned = (type) => (docs || []).filter(d => d.type === type && (d.assignedTo?.includes("all") || d.assignedTo?.includes(emp.id)));
+  const contracts = assigned("contract").map(d => {
+    const c = emp.docChecks?.[d.id];
+    if (!c) return { name: d.name, s: "no", note: "Not signed" };
+    if (c.status === "opened") return { name: d.name, s: "pending", note: "Opened " + (c.dateTime || c.date || "") + " - not signed" };
+    return { name: d.name, s: "ok", note: "Signed " + (c.signedConfirmedAt || c.dateTime || c.date || "") };
+  });
+  const training = assigned("sop").map(d => {
+    const c = emp.docChecks?.[d.id];
+    if (!c) return { name: d.name, s: "no", note: "Not completed" };
+    const rs = getReviewStatus(c, d.reviewMonths || 12);
+    if (rs === "overdue") return { name: d.name, s: "no", note: "Refresher overdue - last done " + (c.dateTime || c.date) };
+    return { name: d.name, s: "ok", note: "Completed " + (c.dateTime || c.date) + (rs === "due_soon" ? " (refresher due soon)" : "") };
+  });
+  // Right to work
+  let review = { name: "Review / expiry date", s: "na", note: "None recorded" };
+  if (emp.rtwReviewDate) {
+    const days = Math.round((new Date(emp.rtwReviewDate + "T00:00:00") - new Date(new Date().toDateString())) / 86400000);
+    review = { name: "Review / expiry date", s: days < 0 ? "no" : days <= 30 ? "pending" : "ok", note: fmtD(emp.rtwReviewDate) + (days < 0 ? " - OVERDUE" : days <= 30 ? ` - due in ${days} day${days === 1 ? "" : "s"}` : "") };
+  }
+  const rtw = [
+    { name: "Proof type", s: emp.rtwProofType ? "ok" : "no", note: emp.rtwProofType || "Not recorded" },
+    (emp.rtwProofNotes || !emp.rtwProofType || emp.rtwProofType === "Share code")
+      ? { name: "Share code / RTW notes", s: emp.rtwProofNotes ? "ok" : "no", note: emp.rtwProofNotes || "Not recorded" }
+      : { name: "Share code / RTW notes", s: "na", note: `Not needed (${emp.rtwProofType})` },
+    { name: "RTW document on file", s: emp.rtwProofFilePath ? "ok" : "no", note: emp.rtwProofFilePath ? "Uploaded" : "No document uploaded" },
+    review,
+  ];
+  const rtwUsed = rtw.filter(r => r.s !== "na");
+  const cats = { onboarding: worst(onboarding), contracts: worst(contracts), training: worst(training), rtw: worst(rtwUsed) };
+  const used = Object.values(cats).filter(v => v !== "na");
+  const overall = !used.length ? "na" : used.every(v => v === "ok") ? "ok" : used.some(v => v === "no") ? "no" : "pending";
+  const count = (l) => l.length ? `${l.filter(x => x.s === "ok").length}/${l.length}` : "";
+  return { onboarding, contracts, training, rtw, cats, overall, counts: { onboarding: count(onboarding), contracts: count(contracts), training: count(training), rtw: count(rtwUsed) } };
+}
+
+async function exportCompliancePDF(emps, docs, obDocs, obSubs, single = false) {
+  const [{ jsPDF }, { autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
+  const list = [...emps].sort((a, b) => a.name.localeCompare(b.name));
+  const companies = {};
+  try { const { data } = await supabase.from("companies").select("id, name"); (data || []).forEach(c => { companies[c.id] = c.name; }); } catch { /* optional */ }
+  const rows = list.map(e => ({ e, r: complianceFor(e, docs, obDocs, obSubs) }));
+  const COL = { ok: [22, 163, 74], no: [220, 38, 38], pending: [217, 119, 6], na: [160, 160, 160] };
+  const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  const icon = (doc, s, x, y, r = 2.1) => {
+    if (s === "na") { doc.setDrawColor(...COL.na); doc.setLineWidth(0.5); doc.line(x - r * 0.7, y, x + r * 0.7, y); return; }
+    doc.setFillColor(...COL[s]); doc.circle(x, y, r, "F");
+    doc.setDrawColor(255, 255, 255); doc.setLineWidth(0.55); doc.setLineCap("round");
+    if (s === "ok") { doc.line(x - r * 0.5, y + r * 0.02, x - r * 0.12, y + r * 0.42); doc.line(x - r * 0.12, y + r * 0.42, x + r * 0.55, y - r * 0.4); }
+    else if (s === "no") { const k = r * 0.42; doc.line(x - k, y - k, x + k, y + k); doc.line(x - k, y + k, x + k, y - k); }
+    else { doc.line(x - r * 0.45, y, x + r * 0.45, y); }
+  };
+  const iconCell = (data, doc) => {
+    const raw = data.cell.raw; const cy = data.cell.y + data.cell.height / 2;
+    const cx = data.cell.x + data.cell.width / 2 - (raw.label ? 4 : 0);
+    icon(doc, raw.s, cx, cy);
+    if (raw.label) { doc.setFontSize(7.5); doc.setTextColor(90, 90, 90); doc.text(raw.label, cx + 3.4, cy + 1); }
+  };
+  const legend = (doc, x, y) => {
+    doc.setFontSize(8); doc.setTextColor(80, 80, 80);
+    [["ok", "Complete"], ["pending", "Waiting / due soon"], ["no", "Missing / overdue"], ["na", "Not applicable"]].forEach(([s, l]) => { icon(doc, s, x + 2, y - 1); doc.text(l, x + 5.5, y); x += doc.getTextWidth(l) + 13; });
+  };
+  const header = (doc, title, sub) => {
+    const w = doc.internal.pageSize.getWidth();
+    doc.setFillColor(20, 23, 31); doc.rect(0, 0, w, 18, "F");
+    doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text(title, 12, 11.5);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(190, 195, 210); doc.text(sub, w - 12, 11.5, { align: "right" });
+    doc.setTextColor(30, 30, 30);
+  };
+
+  const doc = new jsPDF({ orientation: single ? "portrait" : "landscape", unit: "mm", format: "a4" });
+  // ── Summary page(s): one line per employee ──
+  if (!single) {
+    header(doc, "Staff Compliance Report", `Generated ${today} · ${rows.length} active staff`);
+    const tot = (k) => rows.filter(x => x.r.overall === k).length;
+    doc.setFontSize(10); doc.setFont("helvetica", "bold");
+    doc.text(`${tot("ok")} fully compliant   ·   ${tot("pending")} waiting on approval / due soon   ·   ${tot("no")} with missing items`, 12, 26);
+    doc.setFont("helvetica", "normal"); legend(doc, 12, 32);
+    const S = (s, label) => ({ content: "", s, label });
+    autoTable(doc, {
+      startY: 36, margin: { left: 10, right: 10, bottom: 14 }, rowPageBreak: "avoid",
+      head: [["Employee", "Role", "Company", "Start", "Onboarding", "Contracts", "Training", "Right to work", "RTW review", "Overall"]],
+      body: rows.map(({ e, r }) => [e.name, roleLabel(e.role), companies[e.companyId] || "", e.startDate || "", S(r.cats.onboarding, r.counts.onboarding), S(r.cats.contracts, r.counts.contracts), S(r.cats.training, r.counts.training), S(r.cats.rtw, r.counts.rtw), r.rtw[3].s === "na" ? "-" : r.rtw[3].note.replace(" - ", "\n"), S(r.overall, "")]),
+      styles: { fontSize: 8.5, cellPadding: 2.2, valign: "middle", lineColor: [225, 225, 230], lineWidth: 0.2 },
+      headStyles: { fillColor: [59, 130, 246], textColor: 255, fontStyle: "bold", halign: "center" },
+      columnStyles: { 0: { fontStyle: "bold", cellWidth: 44 }, 1: { cellWidth: 26 }, 2: { cellWidth: 34 }, 3: { cellWidth: 22 }, 4: { cellWidth: 25 }, 5: { cellWidth: 23 }, 6: { cellWidth: 23 }, 7: { cellWidth: 25 }, 8: { cellWidth: 30, fontSize: 7.5 }, 9: { cellWidth: 18 } },
+      alternateRowStyles: { fillColor: [247, 248, 251] },
+      didParseCell: (data) => {
+        if (data.section === "head" && data.column.index < 4) data.cell.styles.halign = "left";
+        if (data.section === "body" && data.column.index === 8 && /OVERDUE/.test(String(data.cell.raw || ""))) data.cell.styles.textColor = COL.no;
+      },
+      didDrawCell: (data) => { if (data.section === "body" && data.cell.raw && data.cell.raw.s) iconCell(data, doc); },
+    });
+  }
+  // ── One page per employee ──
+  rows.forEach(({ e, r }, i) => {
+    if (!single || i > 0) doc.addPage("a4", "portrait");
+    header(doc, e.name, `Compliance record · ${today}`);
+    const w = doc.internal.pageSize.getWidth();
+    doc.setFontSize(9); doc.setTextColor(90, 90, 90);
+    const facts = [roleLabel(e.role), companies[e.companyId], e.employmentType && e.employmentType !== "permanent" ? e.employmentType[0].toUpperCase() + e.employmentType.slice(1) : null, e.startDate ? "Started " + e.startDate : null, e.nationality ? "Nationality: " + e.nationality : null].filter(Boolean).join("   ·   ");
+    const factLines = doc.splitTextToSize(facts, w - 82);
+    doc.text(factLines, 12, 25);
+    icon(doc, r.overall, w - 50, 24.2, 2.6);
+    doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(...COL[r.overall]);
+    doc.text(r.overall === "ok" ? "Fully compliant" : r.overall === "pending" ? "Waiting / due soon" : r.overall === "no" ? "Items missing" : "Nothing assigned", w - 46, 25.6);
+    doc.setFont("helvetica", "normal"); doc.setTextColor(30, 30, 30);
+    let y = 31 + (factLines.length - 1) * 4;
+    const section = (title, items, emptyText) => {
+      autoTable(doc, {
+        startY: y, margin: { left: 12, right: 12, bottom: 14 }, rowPageBreak: "avoid",
+        head: [[{ content: title, colSpan: 3 }]],
+        body: items.length ? items.map(it => [{ content: "", s: it.s }, it.name, it.note]) : [[{ content: "", s: "na" }, emptyText, ""]],
+        styles: { fontSize: 8.5, cellPadding: 1.9, valign: "middle", lineColor: [230, 230, 235], lineWidth: 0.15 },
+        headStyles: { fillColor: [236, 239, 245], textColor: [30, 30, 30], fontStyle: "bold", fontSize: 9.5 },
+        columnStyles: { 0: { cellWidth: 9 }, 1: { cellWidth: 98 }, 2: { textColor: [90, 90, 90] } },
+        didParseCell: (data) => { if (data.section === "body" && data.column.index === 2 && /OVERDUE|Rejected|^Not |No document|overdue/.test(String(data.cell.raw || ""))) data.cell.styles.textColor = COL.no; },
+        didDrawCell: (data) => { if (data.section === "body" && data.column.index === 0 && data.cell.raw?.s) iconCell(data, doc); },
+      });
+      y = doc.lastAutoTable.finalY + 5;
+    };
+    section(`Right to work  (${r.counts.rtw || "-"})`, r.rtw, "");
+    section(`Onboarding forms  (${r.counts.onboarding || "none assigned"})`, r.onboarding, "No onboarding forms apply");
+    section(`Contracts  (${r.counts.contracts || "none assigned"})`, r.contracts, "No contracts assigned");
+    section(`Training & SOPs  (${r.counts.training || "none assigned"})`, r.training, "No training assigned");
+  });
+  // Footer on every page
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) {
+    doc.setPage(i); const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight();
+    doc.setFontSize(7.5); doc.setTextColor(150, 150, 150);
+    doc.text("PeopleTrack · Confidential - contains personal data", 12, ph - 6);
+    doc.text(`Page ${i} of ${n}`, pw - 12, ph - 6, { align: "right" });
+  }
+  doc.save(single ? `Compliance_${list[0].name.replace(/[^a-zA-Z0-9]+/g, "_")}_${todayDate()}.pdf` : `Compliance_Report_${todayDate()}.pdf`);
+}
+
 // Document progress export - shows what's done and outstanding
 async function exportDocProgress(emps, docs) {
   const XLSX = await import("xlsx");
@@ -1534,6 +1688,13 @@ export default function App() {
   const [naTitle, setNaTitle] = useState(""); const [naDate, setNaDate] = useState("");
   const [auditFilterSec, setAuditFilterSec] = useState("all"); const [auditFilterScheme, setAuditFilterScheme] = useState("all");
   const [exportScope, setExportScope] = useState("all");
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const runCompliancePDF = async (list, single = false) => {
+    if (pdfBusy) return; setPdfBusy(true);
+    try { await exportCompliancePDF(list, docs, obDocs, obSubs, single); }
+    catch (e) { console.error(e); alert("Couldn't build the PDF: " + (e.message || e)); }
+    finally { setPdfBusy(false); }
+  };
   const [evDraft, setEvDraft] = useState({ itemId: null, label: "", url: "" });
 
   const [empTypeFilter, setEmpTypeFilter] = useState("all");
@@ -2103,6 +2264,7 @@ export default function App() {
           {isManager && <button style={nb(view === "audits" || view === "auditDetail")} onClick={() => setView("audits")}>Audits</button>}
           {isManager && <button style={nb(view === "assistant")} onClick={() => setView("assistant")}>✨ Assistant</button>}
           {isManager && <button onClick={() => exportXLS(activeEmps, docs, t)} style={{ padding: "9px 16px", borderRadius: 8, border: "none", background: "rgba(34,197,94,0.15)", color: C.green, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>📊 {t.exportExcel}</button>}
+          {isManager && <button onClick={() => runCompliancePDF(activeEmps)} disabled={pdfBusy} style={{ padding: "9px 16px", borderRadius: 8, border: "none", background: "rgba(239,68,68,0.13)", color: "#f87171", fontWeight: 600, fontSize: 13, cursor: pdfBusy ? "wait" : "pointer", opacity: pdfBusy ? 0.6 : 1 }}>{pdfBusy ? "Building PDF…" : "📄 Compliance PDF"}</button>}
           <div style={{ width: 1, height: 24, background: C.border, margin: "0 4px" }} /><LangSel lang={lang} setLang={setLang} />
           <button onClick={managerSignOut} style={{ ...nb(false), color: C.red, fontSize: 12 }}>{t.signOut}</button>
         </div>
@@ -2501,6 +2663,7 @@ export default function App() {
               <div style={card}><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><label style={lbl}>{t.managerNotes}</label>{sel.phone && sel.notes && <a href={`https://wa.me/${sel.phone.replace(/[^0-9+]/g, "").replace(/^\+/, "")}?text=${encodeURIComponent(sel.notes)}`} target="_blank" rel="noopener noreferrer" style={{ padding: "4px 10px", borderRadius: 6, border: `1px solid ${C.border}`, background: "rgba(37,211,102,0.1)", color: "#25d366", fontWeight: 600, fontSize: 11, textDecoration: "none", display: "flex", alignItems: "center", gap: 4 }}>💬 WhatsApp</a>}</div><div style={{ fontSize: 11, color: C.textDim, marginBottom: 6 }}>✓ {t.employees.toLowerCase()} can see</div><textarea value={sel.notes || ""} readOnly={!isManager} onChange={e => { if (isManager) updE(sel.id, { notes: e.target.value }); }} placeholder={t.notesPlaceholder} rows={4} style={{ ...inp, resize: "vertical", lineHeight: 1.5 }} onBlur={() => { if (isManager) saveEmp(sel); }} /></div>
               {isManager && <div style={{ ...card, borderColor: "rgba(239,68,68,0.2)" }}><label style={{ ...lbl, color: C.red }}>{t.privateNotes}</label><div style={{ fontSize: 11, color: C.textDim, marginBottom: 6 }}>🔒</div><textarea value={sel.privateNotes || ""} onChange={e => updE(sel.id, { privateNotes: e.target.value })} placeholder={t.privateNotesPlaceholder} rows={4} style={{ ...inp, resize: "vertical", lineHeight: 1.5, borderColor: "rgba(239,68,68,0.15)" }} onBlur={() => saveEmp(sel)} /></div>}
             </div>
+            {isManager && <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}><button onClick={() => runCompliancePDF([sel], true)} disabled={pdfBusy} style={{ padding: "8px 14px", borderRadius: 8, border: "none", background: "rgba(239,68,68,0.13)", color: "#f87171", fontWeight: 600, fontSize: 12, cursor: pdfBusy ? "wait" : "pointer", opacity: pdfBusy ? 0.6 : 1 }}>{pdfBusy ? "Building PDF…" : `📄 Compliance PDF for ${sel.name.split(" ")[0]}`}</button></div>}
             {isManager && <ComplianceCard key={sel.id} emp={sel} onSaved={() => refreshEmps && refreshEmps()} />}
             {seasonEmpId && (() => { const se = emps.find(e => e.id === seasonEmpId); if (!se) return null; return (<Modal onClose={() => !seasonBusy && setSeasonEmpId(null)}><h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 6 }}>Restore {se.name}</h3><div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16, lineHeight: 1.5 }}>Returning for a new season? Start fresh: last season's pick rates, document sign-offs and onboarding are archived, and they redo onboarding and documents. Start date is not changed.</div><div style={{ marginBottom: 12 }}><label style={lbl}>Starting week for pick rate</label><input type="number" min="1" value={seasonWeek} onChange={e => setSeasonWeek(e.target.value)} style={inp} />{parseInt(seasonWeek) > 0 && <div style={{ fontSize: 11, color: C.targetYellow, marginTop: 4 }}>{t.target}: {getTarget(parseInt(seasonWeek))} kg/hr</div>}</div><div style={{ marginBottom: 16 }}><label style={lbl}>Contract end date (optional)</label><input type="date" value={seasonEnd} onChange={e => setSeasonEnd(e.target.value)} style={inp} /></div>{seasonErr && <div style={{ color: C.red, fontSize: 12, marginBottom: 12 }}>{seasonErr}</div>}<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button disabled={seasonBusy} onClick={startNewSeason} style={{ flex: 1, padding: "10px 14px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: seasonBusy ? "wait" : "pointer", opacity: seasonBusy ? 0.6 : 1 }}>{seasonBusy ? "Working…" : "Start New Season"}</button><button disabled={seasonBusy} onClick={restoreAsIs} style={{ flex: 1, padding: "10px 14px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.text, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Restore as-is</button></div></Modal>); })()}
             {showAP && <Modal onClose={() => setShowAP(false)}><h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 18 }}>{t.addPickRate}</h3><div style={{ marginBottom: 12 }}><label style={lbl}>{t.weekNumber}</label><input type="number" min="1" value={nPW} onChange={e => sNPW(e.target.value)} placeholder="e.g. 5" style={inp} />{nPW && parseInt(nPW) > 0 && <div style={{ fontSize: 11, color: C.targetYellow, marginTop: 4 }}>{t.target}: {getTarget(parseInt(nPW))} kg/hr</div>}</div><div style={{ marginBottom: 12 }}><label style={lbl}>{t.weekEnding}</label><input type="date" value={nPD} onChange={e => sNPD(e.target.value)} style={inp} /></div><div style={{ marginBottom: 20 }}><label style={lbl}>{t.pickRate0100}</label><input type="number" min="0" max="35" step="0.1" value={nPR} onChange={e => sNPR(e.target.value)} placeholder="e.g. 18.5" style={inp} /></div><div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button onClick={() => setShowAP(false)} style={{ padding: "9px 18px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.textMuted, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.cancel}</button><button onClick={addPk} style={{ padding: "9px 22px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", opacity: nPR && nPW ? 1 : 0.4 }}>{t.add}</button></div></Modal>}
