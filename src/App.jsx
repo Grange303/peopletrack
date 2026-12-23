@@ -29,7 +29,11 @@ function mapEmpRow(e) {
     docChecks: e.doc_checks || {}, notes: e.notes || "", privateNotes: e.private_notes || "",
     trackPickRate: e.track_pick_rate !== false,
     pickStartWeek: e.pick_start_week || 1,
-    archived: e.archived || false
+    archived: e.archived || false,
+    // Personal & compliance (shared with the Harvest app; managers only)
+    email: e.email || "", companyId: e.company_id || "", nationality: e.nationality || "",
+    rtwProofType: e.rtw_proof_type || "", rtwProofNotes: e.rtw_proof_notes || "",
+    rtwReviewDate: e.rtw_review_date || "", rtwProofFilePath: e.rtw_proof_file_path || ""
   };
 }
 
@@ -1349,6 +1353,132 @@ function MyPayCard({ rows, shifts, t, lang }) {
 }
 
 // ═══════ MAIN APP ═══════
+// ── Personal & compliance (managers only) ──
+// Same fields, same columns and same private 'rtw-docs' bucket as the Harvest
+// app's Employees › Personal & compliance section, so an edit in either app
+// shows in the other. Saved with a direct update of just these columns
+// (app_save_employee doesn't touch them), mirroring Harvest exactly.
+const RTW_TYPES = [["Passport","Passport"],["Share code","Share code"],["BRP","BRP (Biometric Residence Permit)"],["Settled status","Settled / pre-settled status"],["Birth certificate + NI","Birth certificate + NI"],["Right to work check","Right to work check"],["Other","Other"]];
+function ComplianceCard({ emp, onSaved }) {
+  const blank = () => ({ email: emp.email || "", companyId: emp.companyId || "", nationality: emp.nationality || "", rtwProofType: emp.rtwProofType || "", rtwProofNotes: emp.rtwProofNotes || "", rtwReviewDate: emp.rtwReviewDate || "" });
+  const [form, setForm] = useState(blank);
+  const [companies, setCompanies] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [docPath, setDocPath] = useState(emp.rtwProofFilePath || "");
+  const [docBusy, setDocBusy] = useState(false);
+  const [docMsg, setDocMsg] = useState(null);
+  useEffect(() => { let on = true; supabase.from("companies").select("id, name, is_active").order("name").then(({ data }) => { if (on) setCompanies(data || []); }); return () => { on = false; }; }, []);
+  const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }));
+  const dirty = JSON.stringify(form) !== JSON.stringify(blank());
+
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const patch = { email: form.email.trim() || null, company_id: form.companyId || null, nationality: form.nationality.trim() || null, rtw_proof_type: form.rtwProofType || null, rtw_proof_notes: form.rtwProofNotes.trim() || null, rtw_review_date: form.rtwReviewDate || null };
+      const { error } = await supabase.from("employees").update(patch).eq("id", emp.id);
+      if (error) throw error;
+      setMsg("✓ Saved"); setTimeout(() => setMsg(null), 2000);
+      onSaved && onSaved();
+    } catch (e) { setMsg("Save failed: " + (e.message || e)); }
+    finally { setBusy(false); }
+  };
+
+  const upload = async (ev) => {
+    const file = ev.target.files && ev.target.files[0]; ev.target.value = "";
+    if (!file) return;
+    setDocBusy(true); setDocMsg(null);
+    try {
+      if (file.size > 10 * 1024 * 1024) throw new Error("File is larger than 10 MB. Scan at a lower resolution or compress it.");
+      const ok = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic"];
+      if (file.type && !ok.includes(file.type)) throw new Error("Unsupported file type. Use PDF, JPG, PNG, WEBP or HEIC.");
+      const safe = (file.name || "document").replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80);
+      const path = `${emp.id}/${Date.now()}_${safe}`;
+      const { error: upErr } = await supabase.storage.from("rtw-docs").upload(path, file, { upsert: false });
+      if (upErr) throw upErr;
+      const { error: dbErr } = await supabase.from("employees").update({ rtw_proof_file_path: path }).eq("id", emp.id);
+      if (dbErr) { try { await supabase.storage.from("rtw-docs").remove([path]); } catch { /* best effort */ } throw dbErr; }
+      if (docPath && docPath !== path) { try { await supabase.storage.from("rtw-docs").remove([docPath]); } catch { /* best effort */ } }
+      setDocPath(path); setDocMsg("✓ Document uploaded"); setTimeout(() => setDocMsg(null), 2500);
+      onSaved && onSaved();
+    } catch (e) { setDocMsg("Upload failed: " + (e.message || e)); }
+    finally { setDocBusy(false); }
+  };
+  const view = async () => {
+    // Open the tab synchronously so phone browsers don't block it as a pop-up.
+    const w = window.open("", "_blank");
+    setDocBusy(true); setDocMsg(null);
+    try {
+      const { data, error } = await supabase.storage.from("rtw-docs").createSignedUrl(docPath, 600);
+      if (error) throw error;
+      if (w) w.location.href = data.signedUrl; else window.location.href = data.signedUrl;
+    } catch (e) { if (w) w.close(); setDocMsg("View failed: " + (e.message || e)); }
+    finally { setDocBusy(false); }
+  };
+  const remove = async () => {
+    if (!window.confirm("Remove this right-to-work document? The file will be permanently deleted.")) return;
+    setDocBusy(true); setDocMsg(null);
+    try {
+      const { error: rmErr } = await supabase.storage.from("rtw-docs").remove([docPath]);
+      if (rmErr) throw rmErr;
+      const { error: dbErr } = await supabase.from("employees").update({ rtw_proof_file_path: null }).eq("id", emp.id);
+      if (dbErr) throw dbErr;
+      setDocPath(""); setDocMsg("Document removed"); setTimeout(() => setDocMsg(null), 2500);
+      onSaved && onSaved();
+    } catch (e) { setDocMsg("Delete failed: " + (e.message || e)); }
+    finally { setDocBusy(false); }
+  };
+
+  // Review-date reminder: overdue, or due within 30 days.
+  let review = null;
+  if (emp.rtwReviewDate) {
+    const days = Math.round((new Date(emp.rtwReviewDate + "T00:00:00") - new Date(new Date().toDateString())) / 86400000);
+    if (days < 0) review = { c: C.red, bg: C.redSoft, t: `Right-to-work review overdue by ${-days} day${days === -1 ? "" : "s"}` };
+    else if (days <= 30) review = { c: C.amber, bg: C.amberSoft, t: days === 0 ? "Right-to-work review due today" : `Right-to-work review due in ${days} day${days === 1 ? "" : "s"}` };
+  }
+
+  const card = { background: C.surface, border: `1px solid ${C.border}`, borderRadius: 14, padding: 24 };
+  const inp = { width: "100%", padding: "10px 12px", borderRadius: 8, border: `1px solid ${C.border}`, background: C.surfaceAlt, color: C.text, fontSize: 13, outline: "none", boxSizing: "border-box", fontFamily: "inherit" };
+  const lbl = { display: "block", fontSize: 11, color: C.textMuted, marginBottom: 5, textTransform: "uppercase", letterSpacing: 0.8, fontWeight: 600 };
+  const btn = (c, bg) => ({ padding: "7px 13px", borderRadius: 7, border: `1px solid ${c}`, background: bg, color: c, fontSize: 12, fontWeight: 600, cursor: docBusy ? "not-allowed" : "pointer", opacity: docBusy ? 0.6 : 1 });
+  const curCo = companies.find(c => c.id === form.companyId);
+  return (<div style={{ ...card, marginTop: 18 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
+      <div><div style={{ fontWeight: 700, fontSize: 15 }}>Personal &amp; compliance</div><div style={{ color: C.textMuted, fontSize: 12, marginTop: 2 }}>🔒 Managers only · shared with the Harvest app</div></div>
+      {review && <span style={{ padding: "4px 10px", borderRadius: 99, fontSize: 11, fontWeight: 600, color: review.c, background: review.bg }}>⚠ {review.t}</span>}
+    </div>
+    <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
+      <div><label style={lbl}>Email</label><input type="email" value={form.email} onChange={set("email")} placeholder="name@example.com" style={inp} /></div>
+      <div><label style={lbl}>Company</label><select value={form.companyId} onChange={set("companyId")} style={inp}><option value="">— none —</option>{companies.filter(c => c.is_active !== false || c.id === form.companyId).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}{form.companyId && !curCo && companies.length > 0 && <option value={form.companyId}>(unknown company)</option>}</select></div>
+      <div><label style={lbl}>Nationality</label><input value={form.nationality} onChange={set("nationality")} placeholder="e.g. British, Kenyan" style={inp} /></div>
+      <div><label style={lbl}>Right-to-work proof type</label><select value={form.rtwProofType} onChange={set("rtwProofType")} style={inp}><option value="">— not recorded —</option>{RTW_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}{form.rtwProofType && !RTW_TYPES.some(([v]) => v === form.rtwProofType) && <option value={form.rtwProofType}>{form.rtwProofType}</option>}</select></div>
+      <div><label style={lbl}>Right-to-work review date</label><input type="date" value={form.rtwReviewDate} onChange={set("rtwReviewDate")} style={inp} /></div>
+      <div style={{ gridColumn: "1 / -1" }}><label style={lbl}>Right-to-work notes</label><input value={form.rtwProofNotes} onChange={set("rtwProofNotes")} placeholder="e.g. Share code ABC-DEF-123, valid to 2027-04-15" style={inp} /></div>
+    </div>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
+      <button onClick={save} disabled={busy || !dirty} style={{ padding: "9px 20px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: busy || !dirty ? "default" : "pointer", opacity: busy || !dirty ? 0.45 : 1 }}>{busy ? "Saving…" : "Save"}</button>
+      {dirty && !busy && <button onClick={() => setForm(blank())} style={{ padding: "9px 14px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.textMuted, fontSize: 13, cursor: "pointer" }}>Undo changes</button>}
+      {msg && <span style={{ fontSize: 12, color: msg.startsWith("✓") ? C.green : C.red }}>{msg}</span>}
+    </div>
+    <div style={{ marginTop: 16, padding: "12px 14px", background: C.surfaceAlt, border: `1px solid ${C.border}`, borderRadius: 10 }}>
+      <div style={{ ...lbl, marginBottom: 8 }}>Right-to-work document</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        {docPath ? <>
+          <span style={{ fontSize: 13, color: C.green, marginRight: 4 }}>📄 Document on file</span>
+          <button type="button" onClick={view} disabled={docBusy} style={btn(C.accent, C.accentSoft)}>View</button>
+          <label style={btn(C.textMuted, "transparent")}>Replace<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,application/pdf,image/*" onChange={upload} disabled={docBusy} style={{ display: "none" }} /></label>
+          <button type="button" onClick={remove} disabled={docBusy} style={btn(C.red, C.redSoft)}>Remove</button>
+        </> : <>
+          <span style={{ fontSize: 13, color: C.textMuted, marginRight: 4 }}>No document uploaded</span>
+          <label style={btn(C.green, C.greenSoft)}>{docBusy ? "Uploading…" : "⬆ Upload document"}<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,application/pdf,image/*" onChange={upload} disabled={docBusy} style={{ display: "none" }} /></label>
+        </>}
+        {docMsg && <span style={{ fontSize: 12, color: docMsg.startsWith("✓") || docMsg === "Document removed" ? C.green : C.red }}>{docMsg}</span>}
+      </div>
+      <div style={{ fontSize: 11, color: C.textDim, marginTop: 8, lineHeight: 1.5 }}>PDF, JPG, PNG, WEBP or HEIC · max 10 MB · stored privately; the view link expires after 10 minutes. Uploads save straight away.</div>
+    </div>
+  </div>);
+}
+
 export default function App() {
   const { emps, setEmps, saveEmp, deleteEmp, loaded: eL, refresh: refreshEmps } = useEmployees();
   const { docs, setDocs, saveDoc, deleteDoc, loaded: dL, refresh: refreshDocs } = useDocs();
@@ -2371,6 +2501,7 @@ export default function App() {
               <div style={card}><div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><label style={lbl}>{t.managerNotes}</label>{sel.phone && sel.notes && <a href={`https://wa.me/${sel.phone.replace(/[^0-9+]/g, "").replace(/^\+/, "")}?text=${encodeURIComponent(sel.notes)}`} target="_blank" rel="noopener noreferrer" style={{ padding: "4px 10px", borderRadius: 6, border: `1px solid ${C.border}`, background: "rgba(37,211,102,0.1)", color: "#25d366", fontWeight: 600, fontSize: 11, textDecoration: "none", display: "flex", alignItems: "center", gap: 4 }}>💬 WhatsApp</a>}</div><div style={{ fontSize: 11, color: C.textDim, marginBottom: 6 }}>✓ {t.employees.toLowerCase()} can see</div><textarea value={sel.notes || ""} readOnly={!isManager} onChange={e => { if (isManager) updE(sel.id, { notes: e.target.value }); }} placeholder={t.notesPlaceholder} rows={4} style={{ ...inp, resize: "vertical", lineHeight: 1.5 }} onBlur={() => { if (isManager) saveEmp(sel); }} /></div>
               {isManager && <div style={{ ...card, borderColor: "rgba(239,68,68,0.2)" }}><label style={{ ...lbl, color: C.red }}>{t.privateNotes}</label><div style={{ fontSize: 11, color: C.textDim, marginBottom: 6 }}>🔒</div><textarea value={sel.privateNotes || ""} onChange={e => updE(sel.id, { privateNotes: e.target.value })} placeholder={t.privateNotesPlaceholder} rows={4} style={{ ...inp, resize: "vertical", lineHeight: 1.5, borderColor: "rgba(239,68,68,0.15)" }} onBlur={() => saveEmp(sel)} /></div>}
             </div>
+            {isManager && <ComplianceCard key={sel.id} emp={sel} onSaved={() => refreshEmps && refreshEmps()} />}
             {seasonEmpId && (() => { const se = emps.find(e => e.id === seasonEmpId); if (!se) return null; return (<Modal onClose={() => !seasonBusy && setSeasonEmpId(null)}><h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 6 }}>Restore {se.name}</h3><div style={{ color: C.textMuted, fontSize: 12, marginBottom: 16, lineHeight: 1.5 }}>Returning for a new season? Start fresh: last season's pick rates, document sign-offs and onboarding are archived, and they redo onboarding and documents. Start date is not changed.</div><div style={{ marginBottom: 12 }}><label style={lbl}>Starting week for pick rate</label><input type="number" min="1" value={seasonWeek} onChange={e => setSeasonWeek(e.target.value)} style={inp} />{parseInt(seasonWeek) > 0 && <div style={{ fontSize: 11, color: C.targetYellow, marginTop: 4 }}>{t.target}: {getTarget(parseInt(seasonWeek))} kg/hr</div>}</div><div style={{ marginBottom: 16 }}><label style={lbl}>Contract end date (optional)</label><input type="date" value={seasonEnd} onChange={e => setSeasonEnd(e.target.value)} style={inp} /></div>{seasonErr && <div style={{ color: C.red, fontSize: 12, marginBottom: 12 }}>{seasonErr}</div>}<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button disabled={seasonBusy} onClick={startNewSeason} style={{ flex: 1, padding: "10px 14px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: seasonBusy ? "wait" : "pointer", opacity: seasonBusy ? 0.6 : 1 }}>{seasonBusy ? "Working…" : "Start New Season"}</button><button disabled={seasonBusy} onClick={restoreAsIs} style={{ flex: 1, padding: "10px 14px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.text, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>Restore as-is</button></div></Modal>); })()}
             {showAP && <Modal onClose={() => setShowAP(false)}><h3 style={{ fontSize: 17, fontWeight: 700, marginBottom: 18 }}>{t.addPickRate}</h3><div style={{ marginBottom: 12 }}><label style={lbl}>{t.weekNumber}</label><input type="number" min="1" value={nPW} onChange={e => sNPW(e.target.value)} placeholder="e.g. 5" style={inp} />{nPW && parseInt(nPW) > 0 && <div style={{ fontSize: 11, color: C.targetYellow, marginTop: 4 }}>{t.target}: {getTarget(parseInt(nPW))} kg/hr</div>}</div><div style={{ marginBottom: 12 }}><label style={lbl}>{t.weekEnding}</label><input type="date" value={nPD} onChange={e => sNPD(e.target.value)} style={inp} /></div><div style={{ marginBottom: 20 }}><label style={lbl}>{t.pickRate0100}</label><input type="number" min="0" max="35" step="0.1" value={nPR} onChange={e => sNPR(e.target.value)} placeholder="e.g. 18.5" style={inp} /></div><div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}><button onClick={() => setShowAP(false)} style={{ padding: "9px 18px", borderRadius: 8, border: `1px solid ${C.border}`, background: "transparent", color: C.textMuted, fontWeight: 600, fontSize: 13, cursor: "pointer" }}>{t.cancel}</button><button onClick={addPk} style={{ padding: "9px 22px", borderRadius: 8, border: "none", background: C.accent, color: "#fff", fontWeight: 600, fontSize: 13, cursor: "pointer", opacity: nPR && nPW ? 1 : 0.4 }}>{t.add}</button></div></Modal>}
             {showEditEmp && <Modal onClose={() => setShowEditEmp(false)}>
